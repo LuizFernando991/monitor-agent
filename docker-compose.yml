@@ -1,3 +1,5 @@
+x-database-url: &database-url postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+
 services:
   db:
     image: postgres:16-alpine
@@ -9,12 +11,77 @@ services:
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data   # volume nomeado: dados sobrevivem a restart/down
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
       retries: 10
 
+  setup:
+    build: ./api
+    command: ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node --import tsx prisma/demo-setup.ts"]
+    environment:
+      DATABASE_URL: *database-url
+      AGENT_TOKEN_FILE: /run/agent-token/token
+    volumes:
+      - agent-token:/run/agent-token
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: ./api
+    init: true
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: *database-url
+      API_HOST: 0.0.0.0
+      API_PORT: 3000
+    ports:
+      - "${API_PUBLISHED_PORT:-3000}:3000"
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  agent:
+    build: ./agent
+    init: true
+    restart: unless-stopped
+    environment:
+      API_URL: http://api:3000
+      AGENT_TOKEN_FILE: /run/agent-token/token
+    volumes:
+      - agent-token:/run/agent-token:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      demo-services:
+        condition: service_started
+
+  demo-services:
+    image: python:3.12-alpine
+    init: true
+    restart: unless-stopped
+    command: ["python", "-u", "/demo/demo_services.py"]
+    volumes:
+      - ./demo:/demo:ro
+
+  web:
+    build: ./web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   pgdata:
+  agent-token:
