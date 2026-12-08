@@ -120,3 +120,27 @@ def test_mark_started_de_servico_removido_e_ignorado():
     scheduler.mark_started(99, now=100)
 
     assert scheduler.due_services(now=100) == []
+
+
+def test_verificacao_manual_marca_em_andamento_sem_mexer_na_agenda():
+    scheduler = Scheduler()
+    scheduler.apply_config([service(1, interval=15)], now=0)
+    scheduler.mark_started(1, now=0)
+    scheduler.mark_finished(1)
+
+    scheduler.mark_in_flight(1)
+
+    assert scheduler.is_in_flight(1)
+    assert scheduler.due_services(now=15) == []
+    scheduler.mark_finished(1)
+    assert not scheduler.is_in_flight(1)
+    assert scheduler.due_services(now=15) == [service(1, interval=15)]
+
+
+def test_verificacao_manual_de_servico_fora_da_agenda_tambem_fica_em_andamento():
+    scheduler = Scheduler()
+
+    scheduler.mark_in_flight(5)
+
+    assert scheduler.is_in_flight(5)
+

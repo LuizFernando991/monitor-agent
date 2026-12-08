@@ -1,11 +1,12 @@
+from dataclasses import replace
 from datetime import datetime, timezone
 from unittest.mock import Mock
 
 import pytest
 import requests
 
-from monitor_agent.api_client import ApiClient, ApiError
-from monitor_agent.models import CheckResult, SendOutcome, ServiceConfig
+from monitor_agent.api_client import ApiClient, ApiError, parse_check_request
+from monitor_agent.models import CheckResult, ManualCheckRequest, SendOutcome, ServiceConfig
 
 RESULT = CheckResult(
     service_id=8,
@@ -117,3 +118,26 @@ def test_api_fora_do_ar_no_envio_pede_nova_tentativa(client):
 
     assert sent.outcome is SendOutcome.RETRY
     assert "Timeout" in sent.detail
+
+
+def test_coleta_de_verificacao_manual_leva_o_request_id(client):
+    client._session.post.return_value = response(201, {})
+
+    client.send_result(replace(RESULT, request_id=30))
+
+    assert client._session.post.call_args.kwargs["json"]["request_id"] == 30
+
+
+def test_coleta_agendada_nao_envia_request_id(client):
+    client._session.post.return_value = response(201, {})
+
+    client.send_result(RESULT)
+
+    assert "request_id" not in client._session.post.call_args.kwargs["json"]
+
+
+def test_converte_o_evento_de_verificacao_manual():
+    data = {"request_id": 30, "service": {"id": 8, "name": "web", "host": "localhost", "port": 9001, "interval_seconds": 5}}
+
+    assert parse_check_request(data) == ManualCheckRequest(30, ServiceConfig(8, "web", "localhost", 9001, 5))
+

@@ -6,7 +6,7 @@ import pytest
 from monitor_agent.agent import Agent
 from monitor_agent.api_client import ApiError
 from monitor_agent.config import Settings
-from monitor_agent.models import CheckResult, SendOutcome, SendResult, ServiceConfig
+from monitor_agent.models import CheckResult, ManualCheckRequest, SendOutcome, SendResult, ServiceConfig
 
 SETTINGS = Settings(
     api_url="http://api.local",
@@ -139,3 +139,90 @@ def test_falha_inesperada_na_verificacao_libera_o_servico_sem_gerar_coleta(agent
 
     assert len(agent._pending_results) == 0
     assert agent._scheduler.due_services(now=1005) == [service]
+
+
+def manual_request(request_id: int, service: ServiceConfig) -> ManualCheckRequest:
+    return ManualCheckRequest(request_id=request_id, service=service)
+
+
+def test_pedido_manual_dispara_o_teste_na_hora_sem_mexer_na_agenda(agent, monkeypatch):
+    service = ServiceConfig(1, "web", "localhost", 9001, 60)
+    agent._scheduler.apply_config([service], now=1000)
+    agent._scheduler.mark_started(1, now=1000)
+    agent._scheduler.mark_finished(1)
+    submitted = []
+    monkeypatch.setattr(agent, "_submit_check", lambda svc, request_id=None: submitted.append((svc.id, request_id)))
+
+    agent.submit_manual_check(manual_request(30, service))
+    agent._dispatch_manual_checks()
+
+    assert submitted == [(1, 30)]
+    assert agent._scheduler.is_in_flight(1)
+    assert agent._scheduler._services[1].next_due == 1060
+
+
+def test_pedido_manual_acorda_o_loop(agent):
+    agent.submit_manual_check(manual_request(30, ServiceConfig(1, "web", "localhost", 9001, 5)))
+
+    assert agent._wake_event.is_set()
+
+
+def test_pedido_manual_espera_o_teste_em_andamento_do_mesmo_servico(agent, monkeypatch):
+    service = ServiceConfig(1, "web", "localhost", 9001, 5)
+    agent._scheduler.apply_config([service], now=1000)
+    agent._scheduler.mark_started(1, now=1000)
+    submitted = []
+    monkeypatch.setattr(agent, "_submit_check", lambda svc, request_id=None: submitted.append(request_id))
+
+    agent.submit_manual_check(manual_request(30, service))
+    agent._dispatch_manual_checks()
+    assert submitted == []
+
+    agent._scheduler.mark_finished(1)
+    agent._dispatch_manual_checks()
+    assert submitted == [30]
+
+
+def test_pedido_manual_repetido_executa_uma_vez_so(agent, monkeypatch):
+    service = ServiceConfig(1, "web", "localhost", 9001, 5)
+    submitted = []
+    monkeypatch.setattr(agent, "_submit_check", lambda svc, request_id=None: submitted.append(request_id))
+
+    agent.submit_manual_check(manual_request(30, service))
+    agent._dispatch_manual_checks()
+    agent._scheduler.mark_finished(1)
+    agent.submit_manual_check(manual_request(30, service))
+    agent._dispatch_manual_checks()
+
+    assert submitted == [30]
+
+
+def test_resultado_do_teste_manual_vai_para_a_fila_com_o_request_id(agent):
+    service = ServiceConfig(1, "web", "localhost", 9001, 5)
+    agent._scheduler.mark_in_flight(1)
+    done = Mock()
+    done.result.return_value = result(1)
+
+    agent._on_check_done(service, done, request_id=30)
+    agent._collect_finished_checks()
+
+    assert [r.request_id for r in agent._pending_results] == [30]
+    assert not agent._scheduler.is_in_flight(1)
+
+
+def test_teste_agendado_vai_para_a_fila_sem_request_id(agent):
+    service = ServiceConfig(1, "web", "localhost", 9001, 5)
+    done = Mock()
+    done.result.return_value = result(1)
+
+    agent._on_check_done(service, done)
+    agent._collect_finished_checks()
+
+    assert [r.request_id for r in agent._pending_results] == [None]
+
+
+def test_stop_acorda_o_loop_para_encerrar_na_hora(agent):
+    agent.stop()
+
+    assert agent._wake_event.is_set()
+
