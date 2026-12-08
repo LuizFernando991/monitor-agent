@@ -63,10 +63,12 @@ Este é o melhor exemplo de código que revisei e corrigi.
 - **Por quê:** o service fica só com o que acessa o banco e fica fácil de ler. A regra "serviço pausado não aparece como offline", que é critério de aceite, virou uma função pura em `helpers/availability.ts`, que dá para testar sem banco nem servidor.
 - **Detalhe de implementação:** o `ServiceWithRelations` antes era derivado do objeto `include` da query (`typeof serviceWithAgentAndLastResult`). No arquivo de types ele passou a ser declarado direto (`include: { agent: true; results: true }`), porque `orderBy` e `take` não mudam o tipo do resultado. Assim o arquivo de types não depende do service.
 
-## 10. Testes antecipados, começando pelo `createAgent`
+## 10. Testes antecipados: agentes e serviços
 
 - **O que estava planejado:** testes automatizados só no passo 9, depois do agente e da tela.
 - **O que decidi:** começar os testes já, com testes unitários do `createAgent`, cobrindo o sucesso e principalmente se os erros saem certos.
 - **Por quê:** é mais barato testar cada regra enquanto ela está fresca do que tudo no fim, quando o tempo aperta. E a criação de agente lida com a credencial, então é o ponto mais sensível da API até aqui.
 - **Como ficou:** Vitest 4, porque o 5 não declara suporte ao Node 25. O Prisma é mockado, então o teste não precisa de banco. Os 8 testes cobrem: o token é gerado, só o hash vai para o banco, o hash não vaza na resposta, nome duplicado vira 409 e outros erros (do Prisma ou de conexão) passam intactos para virar 500.
 - **Como validei que os testes servem:** quebrei o service de propósito duas vezes, gravando o token puro e tirando a conversão para 409. Nas duas vezes o teste certo falhou.
+- **Depois, o módulo de serviços no mesmo modelo:** 31 testes cobrindo listagem, criação, edição, exclusão e histórico. Cada função tem o caminho feliz, os 404/400 com classe, `statusCode` e `code` conferidos e erros de banco repassados intactos. O relógio fica fixo nos testes (`vi.useFakeTimers` só no `Date`), porque o status do agente e a data do soft delete dependem do horário. Tem um teste explícito para o critério de aceite "serviço pausado não aparece como offline".
+- **Validação dos testes de serviços:** quebrei quatro pontos de propósito: tirei a prioridade do "pausado", criei serviço sem conferir o agente, tirei o filtro `deleted_at IS NULL` da exclusão e ignorei o `count` do update. Os quatro foram pegos.
