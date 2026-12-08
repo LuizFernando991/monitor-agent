@@ -141,6 +141,8 @@ Detalhes da implementação:
 - Tabela com nome, endereço, porta, campo editável de intervalo (salva no blur ou Enter), coleta (Ativa/Pausada), disponibilidade (Online/Offline/Pausado/Agente parado/Sem dados), última coleta e as ações Pausar/Retomar e Excluir.
 - Painel de histórico do serviço selecionado: horário, online/offline, latência e erro.
 - Polling a cada 3s. Visual simples, sem lib de UI.
+- Implementação: React + Vite + TypeScript, React Query para as requisições (polling com `refetchInterval` de 3s) e react-hook-form + Zod nos formulários.
+- Se a API cair, a tela mantém os últimos dados esmaecidos, mostra "API indisponível" com o horário dos dados e volta sozinha quando a API responde. Assim um "Online" velho nunca aparece como se fosse atual.
 
 ## 10. Prioridades
 

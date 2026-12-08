@@ -57,11 +57,29 @@ tests/            pytest, um arquivo por módulo
 - Só a thread principal mexe no `Scheduler` e na sessão HTTP. As threads do pool só fazem o teste TCP e devolvem o resultado por uma `queue.Queue`.
 - Para derrubar um serviço fictício nos testes manuais, encerrar pelo PID de quem escuta a porta (`ss -ltnpH "sport = :9001"`). O `python3` passa pelo shim do asdf, então `$!` não é o PID do servidor, e `pkill -f` com o texto do comando pode matar o próprio shell.
 
+## Web (`web/`)
+
+```
+src/
+  main.tsx        QueryClientProvider
+  App.tsx         tela única
+  api/            http.ts (fetch + ApiRequestError), <recurso>.api.ts, query-keys.ts (POLLING_INTERVAL_MS)
+  hooks/          use-<recurso>.ts com useQuery/useMutation (React Query)
+  components/     componentes visuais
+  helpers/        funções puras (formatação, rótulos)
+  types/          todos os types (api.types.ts espelha as respostas da API, components.types.ts as props)
+```
+
+- Requisições sempre via React Query (polling com `refetchInterval`); formulários com react-hook-form + Zod.
+- O front chama só `/api/*`, pelo proxy do Vite (mesma origem, por causa do `Cross-Origin-Resource-Policy` do helmet). Rotas `/agent/*` não são expostas ao navegador.
+- Rodar: `cd web && npm run dev` (porta 5173). Checagem: `npm run build` e `npm run lint`.
+
 ## Documentação
 
 - Docs em português, com tom técnico e humano: primeira pessoa, termos corretos, motivo e consequência explícitos.
 - `PASSOS.md` é anotação local e não vai para o git.
 - Toda correção, pedido ou decisão do usuário sobre algo que a IA propôs ou gerou vira um item em `docs/ia/03-decisoes-revisadas.md` no mesmo momento da mudança, no formato: o que a IA fez, o que foi decidido, por quê e a consequência.
+- Todo pedido do usuário vira uma linha em `docs/ia/04-historico-da-conversa.md` no mesmo turno: o pedido na versão técnica, o que a IA fez e o resultado (commit ou item do 03).
 
 ## Git
 
