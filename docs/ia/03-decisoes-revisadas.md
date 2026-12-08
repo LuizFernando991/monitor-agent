@@ -72,3 +72,10 @@ Este é o melhor exemplo de código que revisei e corrigi.
 - **Como validei que os testes servem:** quebrei o service de propósito duas vezes, gravando o token puro e tirando a conversão para 409. Nas duas vezes o teste certo falhou.
 - **Depois, o módulo de serviços no mesmo modelo:** 31 testes cobrindo listagem, criação, edição, exclusão e histórico. Cada função tem o caminho feliz, os 404/400 com classe, `statusCode` e `code` conferidos e erros de banco repassados intactos. O relógio fica fixo nos testes (`vi.useFakeTimers` só no `Date`), porque o status do agente e a data do soft delete dependem do horário. Tem um teste explícito para o critério de aceite "serviço pausado não aparece como offline".
 - **Validação dos testes de serviços:** quebrei quatro pontos de propósito: tirei a prioridade do "pausado", criei serviço sem conferir o agente, tirei o filtro `deleted_at IS NULL` da exclusão e ignorei o `count` do update. Os quatro foram pegos.
+
+## 11. Barras de histórico e serviços agrupados por agente
+
+- **O que a IA tinha feito:** uma tabela simples com o status atual de cada serviço e os agentes numa lista separada.
+- **O que pedi:** um visual de serviço de monitoramento, com barra de histórico de status por serviço e os serviços agrupados por agente.
+- **Como ficou:** um resumo no topo (online, offline, pausados, agente parado e agentes rodando) e uma seção por agente. Cada serviço tem a barra das últimas 40 coletas (verde online, vermelho offline e cinza sem dado; ao passar o mouse aparece horário, latência ou erro), o uptime e a latência média dessa janela.
+- **Mudança no back-end:** em vez de a tela buscar o histórico de cada serviço em uma requisição separada a cada 3s, o `GET /api/services` passou a trazer `recent_checks`. As coletas de todos os serviços vêm numa query só, com `unnest(ids) CROSS JOIN LATERAL (... ORDER BY checked_at DESC LIMIT 40)`, e o `EXPLAIN` mostrou que ela usa o índice `(service_id, checked_at DESC)` com `Limit` por serviço. Isso também substituiu o `include` com `take: 1`, que não garantia limitar a leitura no banco por serviço.

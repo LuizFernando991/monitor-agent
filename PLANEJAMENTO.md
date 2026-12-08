@@ -73,7 +73,7 @@ O status do agente **não é gravado**, é calculado na leitura: `running` se `l
 |---|---|---|
 | GET | `/api/agents` | Lista agentes com `status` (`running`/`stopped`) e `last_seen_at`. Usada no select do cadastro e no painel de agentes. Nunca devolve token nem hash |
 | POST | `/api/agents` | Cria `{name}`. Gera o token, grava só o hash e devolve `{id, name, token}` com 201. **O token aparece só nesta resposta** |
-| GET | `/api/services` | Serviços não excluídos + último resultado + status do agente vinculado |
+| GET | `/api/services` | Serviços não excluídos + status do agente vinculado + `recent_checks` (últimas 40 coletas, da mais antiga para a mais recente) e `last_check` |
 | POST | `/api/services` | Cria `{name, host, port, agent_id, interval_seconds?}` |
 | PATCH | `/api/services/:id` | Altera `interval_seconds` e/ou `paused` |
 | DELETE | `/api/services/:id` | Soft delete |
@@ -136,7 +136,8 @@ Detalhes da implementação:
 
 ## 9. Interface (tela única)
 
-- Painel de agentes no topo: nome, status (Rodando/Parado) e "visto há X s".
+- Resumo no topo (online, offline, pausados, agente parado, agentes rodando) e os serviços agrupados por agente, com o status do agente e "visto há X s" no cabeçalho de cada grupo.
+- Cada serviço tem uma barra com as últimas 40 coletas (verde online, vermelho offline, cinza sem dado), uptime e latência média dessa janela.
 - Formulário de cadastro: nome, host, porta, agente (select).
 - Tabela com nome, endereço, porta, campo editável de intervalo (salva no blur ou Enter), coleta (Ativa/Pausada), disponibilidade (Online/Offline/Pausado/Agente parado/Sem dados), última coleta e as ações Pausar/Retomar e Excluir.
 - Painel de histórico do serviço selecionado: horário, online/offline, latência e erro.
