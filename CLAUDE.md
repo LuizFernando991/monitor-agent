@@ -12,6 +12,8 @@ app.ts                 buildApp(): monta o Fastify e registra os módulos (usado
 config/env.ts          variáveis de ambiente validadas com Zod
 infra/database/        PrismaClient
 http/error-handler.ts  converte erros em respostas { error: { code, message, details? } }
+http/sse-stream.ts     stream SSE (hijack do reply, heartbeat de 15s, fechado no preClose)
+infra/events/          barramento de eventos em memória por agente (EventEmitter)
 shared/errors.ts       AppError e subclasses (ValidationError 400, Unauthorized 401, NotFound 404, Conflict 409)
 shared/validation.ts   parseOrThrow(schema, input)
 shared/security/       geração e hash de token
@@ -50,13 +52,15 @@ monitor_agent/
   scheduler.py    agenda por serviço (lógica pura): novos, removidos, intervalo alterado, em andamento
   checker.py      teste TCP com socket.create_connection; nunca subprocess/shell
   api_client.py   HTTP com a API; classifica envio em SENT, DISCARDED (400/404/409) ou RETRY
+  event_stream.py thread do canal SSE (GET /agent/events), sessão HTTP própria, reconexão com backoff
+  sse.py          parser do formato SSE (lógica pura)
   backoff.py      backoff exponencial (1s até 30s)
   models.py       dataclasses e enums
 tests/            pytest, um arquivo por módulo
 ```
 
 - Rodar: `cd agent && .venv/bin/python -m monitor_agent`. Testes: `.venv/bin/python -m pytest`.
-- Só a thread principal mexe no `Scheduler` e na sessão HTTP. As threads do pool só fazem o teste TCP e devolvem o resultado por uma `queue.Queue`.
+- Só a thread principal mexe no `Scheduler` e na sessão HTTP do `ApiClient`. As threads do pool só fazem o teste TCP e devolvem o resultado por uma `queue.Queue`. A thread do canal de eventos tem sessão própria e só entrega pedidos manuais por `Agent.submit_manual_check` (fila + evento que acorda o loop).
 - Para derrubar um serviço fictício nos testes manuais, encerrar pelo PID de quem escuta a porta (`ss -ltnpH "sport = :9001"`). O `python3` passa pelo shim do asdf, então `$!` não é o PID do servidor, e `pkill -f` com o texto do comando pode matar o próprio shell.
 
 ## Web (`web/`)
@@ -67,7 +71,7 @@ src/
   App.tsx         tela única
   api/            http.ts (fetch + ApiRequestError), <recurso>.api.ts, query-keys.ts (POLLING_INTERVAL_MS)
   hooks/          use-<recurso>.ts com useQuery/useMutation (React Query)
-  components/     Dashboard → Summary + AgentSection → ServiceCard (StatusBar, IntervalField, ServiceActions); CreateAgentForm (AgentTokenNotice); CreateServiceForm
+  components/     Dashboard → Summary + AgentSection → ServiceCard (StatusBar, IntervalField, ManualCheck, ServiceActions); CreateAgentForm (AgentTokenNotice); CreateServiceForm; Icons (SVG)
   schemas/        schemas Zod dos formulários (números chegam como texto e o Zod converte)
   helpers/        funções puras (formatação, rótulos)
   types/          todos os types (api.types.ts espelha as respostas da API, components.types.ts as props)

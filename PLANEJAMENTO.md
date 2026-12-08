@@ -60,6 +60,15 @@ check_results (
   received_at timestamptz DEFAULT now(),
   available boolean NOT NULL, latency_ms int, error text
 )
+
+check_requests (                        -- pedidos de verificação manual
+  id serial PK, service_id int REFERENCES services,
+  status check_request_status NOT NULL DEFAULT 'pending',   -- pending | done | expired
+  requested_at timestamptz DEFAULT now(), completed_at timestamptz,
+  check_result_id int UNIQUE REFERENCES check_results       -- a coleta que respondeu ao pedido
+)
+-- no máximo um pedido aberto por serviço:
+CREATE UNIQUE INDEX ... ON check_requests (service_id) WHERE status = 'pending';
 ```
 
 O status do agente **não é gravado**, é calculado na leitura: `running` se `last_seen_at` tem menos de 15s (3 ciclos de polling), senão `stopped`. Assim não precisa de job em segundo plano para marcar agente parado, e o status nunca fica desatualizado no banco.
@@ -79,13 +88,16 @@ O status do agente **não é gravado**, é calculado na leitura: `running` se `l
 | PATCH | `/api/services/:id` | Altera `interval_seconds` e/ou `paused` |
 | DELETE | `/api/services/:id` | Soft delete |
 | GET | `/api/services/:id/history` | Últimos resultados |
+| POST | `/api/services/:id/checks` | Pede verificação manual: 202 com o pedido novo ou 200 com o que já estava aberto |
+| GET | `/api/check-requests/:id` | Situação do pedido (`pending`/`done`/`expired`) e a coleta resultante |
 
 **Agente** (header `Authorization: Bearer <token>`):
 
 | Método | Rota | O que faz |
 |---|---|---|
 | GET | `/agent/services` | Config dos serviços **dele**, ativos e não excluídos (polling a cada ~5s) |
-| POST | `/agent/results` | Envia resultado de coleta |
+| GET | `/agent/events` | Canal SSE com os pedidos de verificação manual dos serviços dele (pendentes ao conectar, novos na hora) |
+| POST | `/agent/results` | Envia resultado de coleta; com `request_id`, conclui o pedido manual |
 
 Respostas de erro, sempre no formato `{ error: { code, message, details? } }`: 400 para validação, 401 para token ausente ou inválido, 404 para serviço que não existe ou não é do agente (não revela se existe), 409 para serviço pausado ou excluído e para nome de agente duplicado.
 
@@ -118,6 +130,7 @@ Um loop principal com tick de 1s:
 2. **A cada tick:** os serviços com `next_due <= agora` vão para um `ThreadPoolExecutor`, que faz o teste TCP com timeout de 3s em paralelo, para que um serviço offline não atrase os outros.
 3. **Envio:** as threads colocam o resultado numa `queue.Queue`, e o loop principal envia para a API.
 4. **Falha de comunicação com a API:** log, backoff e nova tentativa. Resultados não enviados ficam na fila em memória, com limite, e são reenviados quando a API voltar.
+5. **Verificação manual:** uma thread separada mantém o canal SSE `GET /agent/events` aberto e entrega cada pedido ao loop por uma fila, acordando o loop na hora. O loop dispara o teste antes dos agendados (ou espera o teste em andamento do mesmo serviço) e envia o resultado com o `request_id`.
 
 Detalhes da implementação:
 
@@ -143,6 +156,7 @@ Detalhes da implementação:
 - Formulário de cadastro: nome, host, porta, agente (select).
 - Tabela com nome, endereço, porta, campo editável de intervalo (salva no blur ou Enter), coleta (Ativa/Pausada), disponibilidade (Online/Offline/Pausado/Agente parado/Sem dados), última coleta e as ações Pausar/Retomar e Excluir.
 - Painel de histórico do serviço selecionado: horário, online/offline, latência e erro.
+- Botão "Verificar agora" em cada serviço; a tela acompanha o pedido a cada 1s até sair de `pending` e mostra o resultado num selo.
 - Polling a cada 3s. Visual simples, sem lib de UI.
 - Implementação: React + Vite + TypeScript, React Query para as requisições (polling com `refetchInterval` de 3s) e react-hook-form + Zod nos formulários.
 - Se a API cair, a tela mantém os últimos dados esmaecidos, mostra "API indisponível" com o horário dos dados e volta sozinha quando a API responde. Assim um "Online" velho nunca aparece como se fosse atual.
@@ -160,7 +174,7 @@ Distribuição aproximada das 2h: 10 min de planejamento, 30 de API e banco, 25 
 
 ## 11. Fora do escopo por enquanto
 
-- **Verificação manual ("Verificar agora"):** retirada desta versão. O PDF exige essa função nos critérios de aceite (seções 4, 5 e 6), então ela precisa voltar ou ser registrada como pendência na entrega.
+- Nada pendente dos critérios do PDF. A verificação manual, que tinha saído da primeira versão, foi implementada depois com SSE (ver `docs/ia/03-decisoes-revisadas.md`, item 13).
 
 ## 12. Riscos e limitações previstos
 
@@ -171,6 +185,7 @@ Distribuição aproximada das 2h: 10 min de planejamento, 30 de API e banco, 25 
 - **`POST /api/agents` sem proteção:** como `/api/*` não tem login, quem acessa a API, ou a própria tela pelo formulário de novo agente, consegue criar um agente e obter um token. Esse agente só enxerga os serviços vinculados a ele, mas poderia receber serviços novos. Mitigação em produção: proteger a rota com uma chave de admin (`X-Admin-Key` vinda de variável de ambiente) ou login na web.
 - **Fila do agente em memória:** perde resultados se o agente reiniciar enquanto a API estiver fora. A solução seria persistir em SQLite local.
 - **Pausa concorrente com envio de resultado:** o `POST /agent/results` lê o serviço e depois grava a coleta, em duas queries. Se o serviço for pausado exatamente entre as duas, uma coleta feita antes da pausa é gravada. O efeito é inofensivo, porque a coleta é real e anterior à pausa. Para fechar a janela, bastaria ler o serviço com `SELECT ... FOR SHARE` numa transação.
+- **Eventos do agente em memória:** o aviso de pedido manual usa um `EventEmitter` do processo da API. Com mais de uma instância, o pedido só chegaria ao agente conectado em outra instância na próxima reconexão. Solução: `LISTEN/NOTIFY` do Postgres ou Redis pub/sub.
 - **Um agente por serviço:** o vínculo é 1:N (agente:serviços), sem failover entre agentes.
 
 ## 13. Como demonstrar (roteiro do aceite)

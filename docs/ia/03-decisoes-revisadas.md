@@ -86,3 +86,36 @@ Este é o melhor exemplo de código que revisei e corrigi.
 - **O que pedi:** um formulário na tela para criar agentes.
 - **Como ficou:** o card "Novo agente" fica acima do cadastro de serviço. Nome vazio é barrado no front, e nome duplicado volta da API como 409 e aparece no próprio campo. Depois de criar, a tela mostra o token uma única vez num aviso com botão de copiar e com a instrução de colocar `AGENT_TOKEN` no `.env` ou passar na linha de comando (o agente dá prioridade à variável de ambiente sobre o `.env`, então dá para rodar um segundo agente sem mexer no arquivo). O token fica só no estado da mutation e some ao fechar o aviso.
 - **Consequência:** o risco que já estava registrado (o `POST /api/agents` não tem autenticação) fica mais exposto, porque agora basta abrir a tela para gerar um token de agente. Esse agente só enxerga os serviços vinculados a ele, mas em produção a rota precisaria de uma chave de admin ou de login na web.
+
+## 13. Verificação manual com SSE
+
+- **O que a IA tinha proposto:** no planejamento, uma tabela de pedidos que o agente reivindicaria na sincronização de 5s (`FOR UPDATE SKIP LOCKED`). Na hora de implementar, listou seis formas de o pedido chegar ao agente (na sincronização, rota consultada a cada 1s, long-polling, SSE, WebSocket e a API chamando o agente). Recomendou a rota a cada 1s como melhor equilíbrio entre latência e simplicidade.
+- **O que decidi:** usar SSE. O agente abre `GET /agent/events` e a API empurra o pedido no momento do clique.
+- **Alternativa que considerei:** esperar o tick de configuração do agente. O pedido iria junto na resposta do `GET /agent/services` a cada 5s, sem conexão nova, thread nova nem heartbeat, e funcionando com várias instâncias da API. O custo seria até 5s entre o clique e o teste.
+- **Por quê SSE:** para que a coleta seja instantânea. Quem clica em "Verificar agora" espera resposta na hora. O fluxo é de mão única (API → agente), então não precisa de WebSocket. É HTTP comum com o mesmo token, e o agente continua sem porta aberta.
+- **É uma decisão de negócio:** a pergunta é quanto vale ter a resposta na hora em vez de alguns segundos depois. Num time que usa o botão para diagnosticar incidente, ou que tem acordo de tempo de resposta, o SSE se paga. Para uma conferência eventual, o tick bastaria e seria mais simples de operar. A troca é barata nos dois sentidos, porque a tabela, o pedido e o `request_id` são os mesmos, e muda só o transporte.
+- **Com WebSocket já implementado, a lógica seria praticamente a mesma:**
+  - a mesma tabela de pedidos, a mesma deduplicação e a mesma reentrega dos pendentes ao reconectar;
+  - a mensagem iria pelo socket já aberto, em vez de um evento SSE;
+  - o resultado poderia voltar pelo próprio socket, em vez do `POST /agent/results`.
+- **Como ficou:**
+  - **Banco:** tabela `check_requests` com um índice único parcial (um pedido aberto por serviço) e uma CHECK (`done` exige coleta e horário de conclusão), as duas escritas à mão na migration.
+  - **API:** a rota da tela grava o pedido e publica num barramento em memória. O canal SSE entrega os pedidos pendentes ao conectar e os novos na hora, com heartbeat de 15s. A coleta com `request_id` conclui o pedido na mesma transação. A expiração (60s) é calculada na leitura.
+  - **Agente:** uma thread nova, com sessão HTTP própria, mantém o canal aberto e reconecta com backoff. Ela entrega os pedidos ao loop por uma fila e acorda o loop na hora. Pedidos repetidos são ignorados.
+  - **Tela:** a tela continua no polling, consultando o pedido a cada 1s até ele terminar.
+- **O claim atômico saiu:** com push e um único agente por serviço, não há disputa entre agentes pelo mesmo pedido. A reentrega numa reconexão é resolvida pela deduplicação no agente.
+- **Resultado medido:** na stack Docker, ~70ms do clique ao resultado, contra até 5s da opção mais simples. Depois de reiniciar a API, o agente reconectou o canal em 1s.
+- **Consequências:**
+  - o barramento em memória só funciona com uma instância da API (o caminho seria `LISTEN/NOTIFY` ou Redis), registrado nas limitações;
+  - a API precisou fechar os canais no `preClose`, senão o shutdown ficaria esperando conexões abertas. Um teste e2e cobre esse caso e falha sem o hook.
+
+## 14. Rodapé do serviço reorganizado
+
+- **O que a IA tinha feito:** campo de intervalo, "Verificar agora", resultado da verificação, Pausar e Excluir lado a lado, todos com o mesmo peso visual. O resultado da verificação aparecia entre os botões, empurrando o resto.
+- **O que pedi:** melhorar o design dos botões, que estava tudo muito junto.
+- **Como ficou:**
+  - o rodapé virou duas áreas: à esquerda as informações (última coleta e um selo com o resultado da verificação manual, numa linha só) e à direita uma barra de ferramentas;
+  - o intervalo virou um campo único com rótulo e sufixo "s" dentro da mesma caixa;
+  - "Verificar agora" ganhou destaque como ação principal (azul claro, com ícone que gira durante o teste);
+  - Pausar e Excluir viraram botões discretos com ícone, separados por um divisor;
+  - todos os botões ficaram com a mesma altura.

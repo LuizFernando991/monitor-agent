@@ -22,8 +22,9 @@ O planejamento completo está em [PLANEJAMENTO.md](PLANEJAMENTO.md), e o registr
 ```
 ┌──────────┐  polling 3s   ┌──────────────┐  polling 5s (Bearer)  ┌──────────┐   TCP   ┌───────────┐
 │   Web    │ ────────────► │     API      │ ◄──────────────────── │  Agente  │ ──────► │ Serviços  │
-│ (React)  │   /api/*      │  (Fastify)   │      /agent/*         │ (Python) │         │ host:porta│
-└──────────┘               └──────┬───────┘                       └──────────┘         └───────────┘
+│ (React)  │   /api/*      │  (Fastify)   │ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ► │ (Python) │         │ host:porta│
+└──────────┘               └──────┬───────┘  SSE /agent/events    └──────────┘         └───────────┘
+                                  │          (verificação manual)
                                   │ Prisma
                            ┌──────▼───────┐
                            │  PostgreSQL  │
@@ -38,7 +39,7 @@ O planejamento completo está em [PLANEJAMENTO.md](PLANEJAMENTO.md), e o registr
 | `docker-compose.yml` | PostgreSQL 16, nginx, Docker | Sobe tudo com um comando: banco, API, agente, tela e serviços de demonstração |
 | [demo/](demo/) | Python (stdlib) | Serviços de demonstração para o agente testar |
 
-A comunicação inteira é **pull**: quem abre a conexão é sempre o agente ou o navegador, a API nunca chama o agente. Com isso, o servidor de laboratório não precisa expor nenhuma porta, só precisa alcançar a API.
+Quem abre a conexão é sempre o agente ou o navegador: a API nunca chama o agente. Com isso, o servidor de laboratório não precisa expor nenhuma porta, só precisa alcançar a API. A configuração e os resultados andam por polling. A única coisa que a API empurra é o pedido de verificação manual, e mesmo assim por um canal SSE que o próprio agente abre e mantém aberto (veja [Verificação manual](#verificação-manual)).
 
 Mantive separados três conceitos que parecem iguais e não são:
 
@@ -56,12 +57,15 @@ api/src/
   app.ts                 buildApp(): monta o Fastify e registra os módulos (também usado nos testes)
   config/env.ts          variáveis de ambiente validadas com Zod
   infra/database/        PrismaClient
+  infra/events/          barramento de eventos em memória por agente (avisa o canal SSE)
   http/error-handler.ts  converte erros em { error: { code, message, details? } }
+  http/sse-stream.ts     abre e mantém o stream SSE (heartbeat, fechamento no shutdown)
   shared/                AppError e subclasses, validação, geração e hash de token
   modules/
     agents/              cadastro e listagem de agentes
     services/            cadastro, edição, exclusão, listagem e histórico de serviços
-    agent-api/           rotas que o agente usa (config e envio de resultados)
+    check-requests/      pedidos de verificação manual
+    agent-api/           rotas que o agente usa (config, canal de eventos e envio de resultados)
     health/              GET /health
 ```
 
@@ -69,13 +73,14 @@ Cada módulo tem `routes` (HTTP: valida a entrada e define o status), `service` 
 
 ### Banco de dados
 
-Três tabelas, definidas em [api/prisma/schema.prisma](api/prisma/schema.prisma):
+Quatro tabelas, definidas em [api/prisma/schema.prisma](api/prisma/schema.prisma):
 
 - **`agents`**: `name` único, `token_hash` (sha256 do token, nunca o token puro) e `last_seen_at`.
 - **`services`**: `name`, `host`, `port`, `agent_id`, `interval_seconds`, `paused` e `deleted_at` (soft delete).
 - **`check_results`**: `service_id`, `checked_at` (horário do agente), `received_at` (horário da API), `available`, `latency_ms` e `error`.
+- **`check_requests`**: pedidos de verificação manual. `service_id`, `status` (`pending`, `done` ou `expired`), `requested_at`, `completed_at` e `check_result_id`, que aponta para a coleta que respondeu ao pedido.
 
-O `schema.prisma` não expressa CHECK constraints, então escrevi à mão na migration as que garantem porta entre 1 e 65535 e intervalo maior que zero. Assim, mesmo um insert feito fora da API não grava valor inválido. O índice `(service_id, checked_at DESC)` atende tanto o histórico quanto as barras da tela.
+O `schema.prisma` não expressa CHECK constraints, então escrevi à mão na migration as que garantem porta entre 1 e 65535 e intervalo maior que zero. Assim, mesmo um insert feito fora da API não grava valor inválido. O índice `(service_id, checked_at DESC)` atende tanto o histórico quanto as barras da tela. Em `check_requests`, também escritos à mão: um índice único parcial (`WHERE status = 'pending'`), que garante no máximo um pedido aberto por serviço, e uma CHECK que só deixa um pedido ficar `done` com a coleta e o horário de conclusão preenchidos.
 
 ### Rotas
 
@@ -90,13 +95,16 @@ O `schema.prisma` não expressa CHECK constraints, então escrevi à mão na mig
 | PATCH | `/api/services/:id` | Altera `interval_seconds` e/ou `paused` |
 | DELETE | `/api/services/:id` | Soft delete: o serviço some da tela e do agente, mas o histórico fica |
 | GET | `/api/services/:id/history?limit=50` | Coletas do serviço, da mais recente para a mais antiga (limite de 1 a 200) |
+| POST | `/api/services/:id/checks` | Pede uma verificação manual. 202 com o pedido criado, ou 200 com o pedido que já estava aberto |
+| GET | `/api/check-requests/:id` | Situação do pedido (`pending`, `done` ou `expired`) e, quando concluído, a coleta resultante |
 
 **Usadas pelo agente** (header `Authorization: Bearer <token>`):
 
 | Método | Rota | O que faz |
 |---|---|---|
 | GET | `/agent/services` | Configuração dos serviços **dele**, ativos e não excluídos. Também serve de heartbeat |
-| POST | `/agent/results` | Recebe uma coleta `{ service_id, checked_at, available, latency_ms, error }` |
+| GET | `/agent/events` | Canal SSE: entrega os pedidos de verificação manual dos serviços **dele**, os pendentes logo ao conectar e os novos na hora em que são criados |
+| POST | `/agent/results` | Recebe uma coleta `{ service_id, checked_at, available, latency_ms, error, request_id? }`. Com `request_id`, a coleta também conclui o pedido manual |
 
 Todo erro sai no mesmo formato, `{ error: { code, message, details? } }`:
 
@@ -105,7 +113,7 @@ Todo erro sai no mesmo formato, `{ error: { code, message, details? } }`:
 | 400 | Validação (campos com mensagem em português em `details.fieldErrors`) |
 | 401 | Token do agente ausente ou inválido |
 | 404 | Serviço inexistente, excluído ou de outro agente (a resposta não revela qual dos três) |
-| 409 | Coleta de serviço pausado ou excluído, nome de agente duplicado |
+| 409 | Coleta de serviço pausado ou excluído, nome de agente duplicado, verificação manual de serviço pausado ou com o agente parado |
 | 500 | Erro inesperado, com mensagem genérica; o detalhe fica só no log |
 
 A disponibilidade é calculada na API, num lugar só ([availability.ts](api/src/modules/services/helpers/availability.ts)), com esta prioridade: `paused` → `agent_stopped` → `unknown` (sem coleta) → `online`/`offline`. A tela só exibe o que recebe.
@@ -127,6 +135,26 @@ A disponibilidade é calculada na API, num lugar só ([availability.ts](api/src/
 - As últimas 40 coletas de todos os serviços vêm numa query só (`unnest(ids) CROSS JOIN LATERAL (... LIMIT 40)`), que usa o índice com `Limit` por serviço. Sem isso, a tela faria uma requisição por serviço a cada 3 segundos.
 - Todas as respostas saem com headers de segurança do `@fastify/helmet`.
 
+### Verificação manual
+
+O botão "Verificar agora" testa o serviço na hora, sem esperar o intervalo:
+
+1. A tela chama `POST /api/services/:id/checks`. A API grava um pedido `pending` e avisa o agente dono do serviço por um barramento de eventos em memória.
+2. O agente mantém aberto o canal `GET /agent/events` (SSE). O aviso chega por ele como um evento `check-request`, com o id do pedido e a configuração do serviço.
+3. O agente dispara o teste na hora e envia o resultado com o `request_id`. A API grava a coleta e conclui o pedido na mesma transação.
+4. A tela acompanha o pedido em `GET /api/check-requests/:id` até ele sair de `pending`.
+
+Na stack Docker, do clique ao resultado leva cerca de 70ms.
+
+As regras:
+
+- **Serviço pausado ou agente parado:** 409. Ninguém executaria o teste, então a recusa é imediata em vez de um pedido que nunca termina.
+- **Cliques repetidos:** devolvem o pedido que já está aberto. O índice único parcial cobre também o caso de dois cliques chegarem juntos.
+- **Expiração:** o pedido sem resposta em 60s aparece como `expired`. Assim como o status do agente, isso é calculado na leitura, sem job em segundo plano. O pedido vencido é marcado de fato só quando um novo é feito para o mesmo serviço.
+- **Agente desconectado do canal:** ao reconectar, ele recebe os pedidos pendentes. O agente ignora pedidos repetidos, então reentregar não gera teste em dobro.
+- **A coleta manual é uma coleta como as outras:** entra no histórico e na barra, e não mexe na agenda normal do serviço.
+- **Heartbeat:** a cada 15s a API escreve um comentário SSE, para que conexões mortas sejam detectadas dos dois lados. No encerramento da API, os canais abertos são fechados antes de o servidor parar, para o shutdown não ficar esperando por eles.
+
 ## Como o agente funciona
 
 ```
@@ -137,19 +165,22 @@ agent/monitor_agent/
   scheduler.py    agenda por serviço (lógica pura, sem rede e sem relógio próprio)
   checker.py      teste TCP com socket.create_connection
   api_client.py   HTTP com a API; classifica cada envio
+  event_stream.py canal SSE com a API, numa thread própria (pedidos de verificação manual)
+  sse.py          parser do formato SSE (lógica pura)
   backoff.py      backoff exponencial de 1s até 30s
   models.py       dataclasses e enums
 ```
 
-O loop principal roda com tick de 1 segundo:
+O loop principal roda com tick de meio segundo:
 
 1. **Sincroniza a configuração a cada 5s** (`GET /agent/services`). É assim que as mudanças da tela chegam ao agente sem reiniciá-lo:
    - serviço novo ou retomado entra na agenda e é testado na hora;
    - serviço pausado ou excluído some da resposta e sai da agenda;
    - se o intervalo mudou, a próxima coleta passa a ser `última coleta + novo intervalo`, ou sai na hora se esse horário já passou.
-2. **Dispara os testes vencidos** num `ThreadPoolExecutor`, em paralelo, para que um serviço lento ou fora do ar (timeout de 3s) não atrase os outros. Um serviço com teste em andamento não é disparado de novo.
-3. **Coleta os resultados**: as threads só fazem o teste TCP e devolvem o resultado por uma `queue.Queue`. Só a thread principal mexe na agenda e na sessão HTTP, então não há estado compartilhado entre threads.
-4. **Envia os resultados pendentes**, classificando cada resposta:
+2. **Dispara as verificações manuais** que chegaram pelo canal SSE, antes das agendadas. Se o serviço já tem um teste em andamento, o pedido espera esse teste terminar.
+3. **Dispara os testes vencidos** num `ThreadPoolExecutor`, em paralelo, para que um serviço lento ou fora do ar (timeout de 3s) não atrase os outros. Um serviço com teste em andamento não é disparado de novo.
+4. **Coleta os resultados**: as threads só fazem o teste TCP e devolvem o resultado por uma `queue.Queue`. Só a thread principal mexe na agenda e na sessão HTTP, então não há estado compartilhado entre threads.
+5. **Envia os resultados pendentes**, classificando cada resposta:
    - **201**: enviado, sai da fila;
    - **400, 404, 409**: descartado com log, porque tentar de novo daria a mesma resposta (por exemplo, serviço pausado depois do teste). Assim um 409 nunca trava a fila;
    - **401, 5xx, erro de rede**: fica na fila e o envio entra em backoff exponencial (1s, 2s, 4s… até 30s).
@@ -159,6 +190,7 @@ Outros comportamentos:
 - **Teste TCP, nunca comando:** o agente só faz `socket.create_connection((host, port), timeout)`. Nada de `subprocess`, `ping` ou shell, então um host malicioso não vira execução de comando.
 - **Disponibilidade x falha de execução:** porta fechada, timeout e host inexistente são coletas normais com `available: false` e o motivo (`Conexão recusada`, `Timeout após 3s`, `Host não encontrado`). Uma exceção inesperada no teste não vira "offline": vai para o log e o serviço volta para a agenda.
 - **API fora do ar:** o agente continua coletando com a última configuração conhecida e guarda os resultados numa fila em memória de até 1000 itens (a mais antiga sai quando enche). Quando a API volta, a fila é reenviada.
+- **Canal de eventos:** uma thread separada mantém o `GET /agent/events` aberto, com sessão HTTP própria. Ela não mexe na agenda: só lê os eventos e entrega cada pedido ao loop principal por uma `queue.Queue`, acordando o loop na hora em vez de esperar o próximo tick. Se a conexão cai, reconecta com o mesmo backoff exponencial. Um timeout de leitura de 45s, contra o heartbeat de 15s da API, detecta conexão morta.
 - **Encerramento:** SIGINT/SIGTERM esperam os testes em andamento, tentam enviar o que sobrou e registram no log quantas coletas se perderam.
 
 ## A tela
@@ -168,6 +200,7 @@ Tela única, atualizada a cada 3 segundos com React Query:
 - formulários de novo agente (mostra o token uma única vez, com botão de copiar) e de novo serviço, validados com react-hook-form + Zod antes de chamar a API. Erros devolvidos pela API aparecem no campo correspondente;
 - resumo com a contagem de serviços online, offline, pausados e com agente parado, e quantos agentes estão rodando;
 - uma seção por agente, com status e "visto há X s";
+- botão "Verificar agora" em cada serviço. Enquanto o teste roda, o ícone gira. O resultado aparece num selo abaixo da última coleta, por exemplo "Verificação manual online em 1ms", "offline · Conexão recusada" ou "o agente não respondeu a tempo". O botão fica desabilitado com o serviço pausado ou o agente parado;
 - em cada serviço: barra com as últimas 40 coletas (verde online, vermelho offline, cinza sem dado; ao passar o mouse aparecem horário, latência ou erro), uptime e latência média dessa janela, intervalo editável no próprio card (Enter ou sair do campo salva, Esc desfaz), pausar/retomar e excluir com confirmação;
 - se a API cair, os últimos dados ficam esmaecidos, com o aviso "API indisponível" e o horário dos dados, para que um "Online" velho não pareça atual.
 
@@ -194,7 +227,29 @@ O custo é a latência: uma pausa ou mudança de intervalo feita na tela leva at
 - um heartbeat próprio da conexão;
 - com mais de uma instância da API, um pub/sub (Redis, por exemplo, ou o `LISTEN/NOTIFY` do Postgres) para que a mudança feita numa instância chegue ao agente conectado em outra.
 
-Para o escopo deste desafio, esse custo não se paga.
+Para a configuração e os resultados, esse custo não se paga.
+
+### SSE para a verificação manual
+
+**A alternativa mais simples era esperar o tick de configuração do agente.** O pedido manual iria junto na resposta do `GET /agent/services`, que o agente já consulta a cada 5 segundos. Isso não exigiria conexão nova, thread nova nem heartbeat, e funcionaria igual com várias instâncias da API. O custo é que o teste começaria até 5 segundos depois do clique.
+
+**Decidi pelo SSE para que a coleta seja instantânea.** Quem clica em "Verificar agora" normalmente está investigando um problema naquele momento e espera a resposta na hora. Com SSE, o pedido chega ao agente assim que é criado, e o resultado aparece na tela em cerca de 70ms. SSE resolve sem WebSocket por três motivos:
+
+- **O fluxo é de mão única:** só a API precisa avisar o agente. A resposta volta pelo `POST /agent/results` que já existe.
+- **É HTTP comum:** usa o mesmo token e o mesmo hook de autenticação.
+- **O agente continua sem porta aberta:** é ele quem abre a conexão.
+
+O preço é parte do que listei na seção anterior. Do lado do agente, uma thread com reconexão e backoff. Do lado da API, o heartbeat, o fechamento dos canais no shutdown e, com mais de uma instância, a necessidade de um pub/sub. Já a ressincronização fica simples, porque os pedidos pendentes são reentregues a cada conexão.
+
+**No fundo, é uma decisão de negócio, não só técnica.** A pergunta é quanto vale para quem usa o sistema ter a resposta na hora em vez de alguns segundos depois. Num time que usa o botão para diagnosticar incidente, ou que tem acordo de tempo de resposta, os ~5 segundos pesam e o SSE se paga. Se o botão for só uma conferência eventual, esperar o tick atende, e a solução fica mais simples de operar. Escolhi o instantâneo, mas a troca é pequena: o pedido, a tabela e o `request_id` são os mesmos, e muda só por onde o pedido chega ao agente.
+
+**Se o projeto já usasse WebSocket**, por exemplo para empurrar pausa, retomada e intervalo, a verificação manual seguiria praticamente a mesma lógica:
+
+- o pedido continuaria gravado em `check_requests`, com o mesmo índice de um pedido aberto por serviço e a mesma expiração;
+- a API mandaria uma mensagem pelo socket já aberto, em vez de um evento SSE;
+- o agente faria a mesma deduplicação, a mesma espera pelo teste em andamento e a mesma reentrega dos pendentes ao reconectar.
+
+A diferença é que o resultado poderia voltar pelo próprio socket, em vez do `POST /agent/results`. Reconexão, heartbeat e pub/sub entre instâncias seriam os mesmos problemas, só que já resolvidos uma vez para o socket inteiro.
 
 ### Outras decisões
 
@@ -320,14 +375,14 @@ O `.env` está no `.gitignore`. Nenhum segredo fica no código.
 
 | Onde | Comando | O que cobre |
 |---|---|---|
-| `api/` | `npm test` | 74 testes unitários dos services, com o Prisma mockado (não precisa de banco): criação de agente e token, CRUD de serviços, regra de disponibilidade, autenticação e envio de resultados, incluindo cada erro com classe, status e código |
-| `api/` | `npm run test:e2e` | Fluxo completo pela HTTP com banco real: cadastrar agente, cadastrar serviço, agente buscar a configuração, enviar coletas e consultar o histórico e a listagem. Também cobre 401, isolamento entre agentes (404) e coleta de serviço pausado (409) |
-| `agent/` | `.venv/bin/pip install -r requirements-dev.txt` e `.venv/bin/python -m pytest` | 51 testes: configuração (token por variável ou arquivo), agenda (novos, removidos, intervalo alterado, em andamento), teste TCP, classificação dos envios, backoff e o loop do agente |
+| `api/` | `npm test` | 105 testes unitários, com o Prisma mockado (não precisa de banco): criação de agente e token, CRUD de serviços, regra de disponibilidade, autenticação, envio de resultados, verificação manual e formato SSE, incluindo cada erro com classe, status e código |
+| `api/` | `npm run test:e2e` | 16 testes com banco real. O fluxo completo pela HTTP: cadastrar agente, cadastrar serviço, agente buscar a configuração, enviar coletas e consultar o histórico e a listagem. A verificação manual com um servidor de verdade e o agente conectado ao canal SSE: entrega na hora, reentrega ao reconectar, isolamento entre agentes, 409, expiração e shutdown com canal aberto. Também cobre 401, isolamento entre agentes (404) e coleta de serviço pausado (409) |
+| `agent/` | `.venv/bin/pip install -r requirements-dev.txt` e `.venv/bin/python -m pytest` | 81 testes: configuração (token por variável ou arquivo), agenda (novos, removidos, intervalo alterado, em andamento), teste TCP, classificação dos envios, backoff, parser SSE, canal de eventos (entrega, eventos inválidos, reconexão) e o loop do agente, incluindo as verificações manuais |
 | `web/` | `npm run build` e `npm run lint` | Checagem de tipos e lint |
 
 O e2e precisa do Postgres do docker compose. Ele usa um banco próprio, `monitor_test`, criado e migrado automaticamente, e apaga as tabelas no início. Por isso existe uma trava que recusa qualquer banco cujo nome não termine em `_test`.
 
-Para conferir que os testes realmente pegam defeitos, quebrei o código de propósito algumas vezes (gravar o token puro, tirar a prioridade do "pausado", inverter a ordem do histórico, tirar o filtro de dono da coleta). Em todas, o teste esperado falhou.
+Para conferir que os testes realmente pegam defeitos, quebrei o código de propósito algumas vezes (gravar o token puro, tirar a prioridade do "pausado", inverter a ordem do histórico, tirar o filtro de dono da coleta, não avisar o agente do pedido manual, não fechar os canais SSE no shutdown). Em todas, o teste esperado falhou.
 
 ### Manuais (roteiro do aceite)
 
@@ -341,19 +396,20 @@ Com tudo rodando e dois serviços de teste (`python3 -m http.server 9001` e `900
 6. Parar o agente (Ctrl+C): em até 15s ele aparece **Parado** e os serviços dele **Agente parado**. Subir de novo e ver voltar a **Rodando**.
 7. Parar a API com o agente rodando: o agente continua coletando e acumula os resultados. Subir a API de novo e ver o histórico ser preenchido com as coletas do período.
 8. Reiniciar a API e o banco (`docker compose restart`): dados e histórico continuam lá.
-9. Segurança, com `curl`:
+9. Clicar em "Verificar agora" num serviço: o resultado aparece ao lado do botão em menos de um segundo, e o log do agente mostra `verificação manual #N`. Com o serviço pausado ou o agente parado, o botão fica desabilitado.
+10. Segurança, com `curl`:
    - token inválido em `GET /agent/services` → **401**;
    - token do agente 2 enviando coleta para serviço do agente 1 → **404**;
    - `host` com `; rm -rf /` no cadastro → **400**.
 
 ## Limitações e próximos passos
 
-- **Verificação manual ("Verificar agora") não implementada.** Ficou fora para priorizar o fluxo de coleta. O desenho planejado era uma tabela de pedidos que o agente reivindicaria na sincronização (`FOR UPDATE SKIP LOCKED`), com resultado gravado no histórico como uma coleta qualquer.
+- **Eventos do agente em memória:** o aviso de pedido manual passa por um barramento em memória do processo da API. Com mais de uma instância, o pedido criado numa instância não chega ao agente conectado em outra: ele só seria entregue na próxima reconexão do canal. O caminho seria o `LISTEN/NOTIFY` do Postgres ou um Redis pub/sub.
 - **`POST /api/agents` sem autenticação:** quem acessa a API, ou a tela, consegue gerar um token de agente. Esse agente só enxerga os serviços vinculados a ele, mas em produção a rota precisaria de uma chave de admin ou de login na web.
 - **Sem HTTPS e sem login na web:** fora do escopo. Em produção, o token do agente precisa trafegar sobre TLS, e seria bom ter rotação de token.
 - **Fila do agente em memória:** se o agente reiniciar enquanto a API estiver fora, as coletas pendentes se perdem (o log informa quantas). A solução seria persistir a fila em SQLite local.
 - **Pausa concorrente com envio:** o `POST /agent/results` lê o serviço e grava a coleta em duas queries. Se a pausa cair exatamente entre as duas, uma coleta feita antes da pausa é gravada. É inofensivo, porque a coleta é real, e fecharia com `SELECT ... FOR SHARE` numa transação.
-- **Atraso do polling:** até ~5s para uma ação chegar ao agente e ~3s para um resultado aparecer na tela (veja [Polling em vez de WebSocket](#polling-em-vez-de-websocket)).
+- **Atraso do polling:** até ~5s para pausa, retomada, intervalo e exclusão chegarem ao agente, e ~3s para uma coleta agendada aparecer na tela (veja [Polling em vez de WebSocket](#polling-em-vez-de-websocket)). A verificação manual não tem esse atraso.
 - **Relógio do agente:** se estiver dessincronizado, o `checked_at` fica errado. Por isso guardo também o `received_at` da API e recuso horários mais de 60s no futuro.
 - **Um agente por serviço**, sem failover entre agentes.
 - **Histórico sem retenção:** `check_results` cresce indefinidamente. Em produção, entraria uma rotina de expurgo ou particionamento por data.
