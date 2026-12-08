@@ -22,3 +22,4 @@ venv/
 
 # Prisma client gerado (npm install roda prisma generate)
 api/src/generated/
+.pytest_cache/
