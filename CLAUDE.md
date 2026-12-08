@@ -1,0 +1,45 @@
+# Notas do projeto
+
+## Código
+
+- Evitar comentários no código. Nomes de variáveis, funções e arquivos devem explicar o que o código faz. O porquê das decisões fica nos docs (`PLANEJAMENTO.md`, `docs/ia/03-decisoes-revisadas.md`, README).
+
+## Estrutura da API (`api/src`)
+
+```
+server.ts              sobe o servidor e trata o encerramento
+app.ts                 buildApp(): monta o Fastify e registra os módulos (usado também nos testes)
+config/env.ts          variáveis de ambiente validadas com Zod
+infra/database/        PrismaClient
+http/error-handler.ts  converte erros em respostas { error: { code, message, details? } }
+shared/errors.ts       AppError e subclasses (ValidationError 400, Unauthorized 401, NotFound 404, Conflict 409)
+shared/validation.ts   parseOrThrow(schema, input)
+shared/security/       geração e hash de token
+modules/<modulo>/
+  <modulo>.routes.ts   HTTP: valida a entrada, chama o service, define o status
+  <modulo>.service.ts  regras de negócio e acesso ao banco via Prisma
+  <modulo>.schemas.ts  schemas Zod de entrada
+```
+
+- Sem camada de repository: o Prisma já faz esse papel.
+- Service não conhece Fastify: recebe dados já validados e lança `AppError`. A rota não tem regra de negócio.
+- Erros de negócio sempre via subclasses de `AppError`, nunca `reply.code()` direto no service.
+
+## Documentação
+
+- Docs em português, com tom técnico e humano: primeira pessoa, termos corretos, motivo e consequência explícitos.
+- `PASSOS.md` é anotação local e não vai para o git.
+
+## Git
+
+- Commits em inglês, no padrão conventional commits (`feat(api): ...`), sem trailers de coautoria.
+- Um commit por passo do `PASSOS.md`, numa branch `feature/<passo>`.
+
+## Stack
+
+- Prisma 7.10.1 (estável). Não usar o `latest` do npm, que aponta para um RC da 8.
+- Prisma 7: a URL do banco fica em `api/prisma.config.ts`, a conexão usa `@prisma/adapter-pg`, o client é gerado em `api/src/generated/` (fora do git) e `migrate dev` não roda `generate` sozinho.
+- CHECK constraints não cabem no `schema.prisma`: gerar a migration com `--create-only` e acrescentar o SQL à mão.
+- Migration já commitada não se edita: mudança de schema vira migration nova.
+- Migration ainda não commitada pode ser editada, mas o Prisma guarda o checksum do arquivo e o `migrate dev` passa a exigir `migrate reset`, que apaga o banco e é bloqueado quando chamado pela IA. Para não perder dados locais, depois de editar: atualizar o `checksum` em `_prisma_migrations` com o sha256 do arquivo e conferir com `migrate dev --create-only`, que deve gerar uma migration vazia (apagar em seguida).
+- O `.env` fica na raiz e é compartilhado pelo docker compose, pela API e pelo agente.
