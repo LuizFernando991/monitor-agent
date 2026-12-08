@@ -34,12 +34,30 @@ def read_positive_number(name: str, default: float, cast: type = float):
     return value
 
 
+def read_agent_token() -> str:
+    token = os.environ.get("AGENT_TOKEN", "").strip()
+    if token:
+        return token
+
+    token_file = os.environ.get("AGENT_TOKEN_FILE", "").strip()
+    if not token_file:
+        raise ConfigError(
+            "AGENT_TOKEN não definido. Rode o seed da API ou POST /api/agents e copie o token para o .env, "
+            "ou aponte AGENT_TOKEN_FILE para um arquivo com o token"
+        )
+
+    try:
+        token = Path(token_file).read_text(encoding="utf-8").strip()
+    except OSError as error:
+        raise ConfigError(f"não foi possível ler AGENT_TOKEN_FILE ({token_file}): {error.strerror}") from error
+    if not token:
+        raise ConfigError(f"AGENT_TOKEN_FILE ({token_file}) está vazio")
+    return token
+
+
 def load_settings() -> Settings:
     load_dotenv(ROOT_ENV_FILE, override=False)
-
-    token = os.environ.get("AGENT_TOKEN", "").strip()
-    if not token:
-        raise ConfigError("AGENT_TOKEN não definido. Rode o seed da API ou POST /api/agents e copie o token para o .env")
+    token = read_agent_token()
 
     return Settings(
         api_url=os.environ.get("API_URL", "http://localhost:3000").strip(),
