@@ -32,6 +32,7 @@ export type Service = {
   availability: Availability;
   agent: { id: number; name: string; status: AgentStatus };
   last_check: CheckResult | null;
+  recent_checks: CheckResult[];
   created_at: string;
   updated_at: string;
 };

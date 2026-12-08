@@ -1,15 +1,17 @@
-import { AgentsPanel } from "./components/AgentsPanel";
-import { ServicesTable } from "./components/ServicesTable";
+import { CreateServiceForm } from "./components/CreateServiceForm";
+import { Dashboard } from "./components/Dashboard";
 
 export function App() {
   return (
     <main className="page">
       <header className="page__header">
-        <h1>Monitoramento de serviços</h1>
-        <p className="muted">Atualiza a cada 3 segundos.</p>
+        <div>
+          <h1>Monitoramento de serviços</h1>
+          <p className="muted">Disponibilidade por agente · atualiza a cada 3 segundos</p>
+        </div>
       </header>
-      <AgentsPanel />
-      <ServicesTable />
+      <CreateServiceForm />
+      <Dashboard />
     </main>
   );
 }
