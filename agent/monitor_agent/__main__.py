@@ -5,6 +5,7 @@ import sys
 from .agent import Agent
 from .api_client import ApiClient
 from .config import ConfigError, load_settings
+from .event_stream import EventStreamListener
 
 
 def main() -> int:
@@ -17,9 +18,14 @@ def main() -> int:
         return 1
 
     agent = Agent(settings, ApiClient(settings.api_url, settings.agent_token))
+    events = EventStreamListener(settings.api_url, settings.agent_token, agent.submit_manual_check)
     signal.signal(signal.SIGINT, lambda *_: agent.stop())
     signal.signal(signal.SIGTERM, lambda *_: agent.stop())
-    agent.run()
+    events.start()
+    try:
+        agent.run()
+    finally:
+        events.stop()
     return 0
 
 

@@ -69,5 +69,11 @@ class Scheduler:
         scheduled.last_started = now
         scheduled.next_due = now + scheduled.config.interval_seconds
 
+    def is_in_flight(self, service_id: int) -> bool:
+        return service_id in self._in_flight
+
+    def mark_in_flight(self, service_id: int) -> None:
+        self._in_flight.add(service_id)
+
     def mark_finished(self, service_id: int) -> None:
         self._in_flight.discard(service_id)

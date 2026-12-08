@@ -1,6 +1,6 @@
 import requests
 
-from .models import CheckResult, SendOutcome, SendResult, ServiceConfig
+from .models import CheckResult, ManualCheckRequest, SendOutcome, SendResult, ServiceConfig
 
 DISCARD_STATUS_CODES = {400, 404, 409}
 
@@ -24,6 +24,10 @@ def parse_service_config(item: dict) -> ServiceConfig:
         port=int(item["port"]),
         interval_seconds=int(item["interval_seconds"]),
     )
+
+
+def parse_check_request(data: dict) -> ManualCheckRequest:
+    return ManualCheckRequest(request_id=int(data["request_id"]), service=parse_service_config(data["service"]))
 
 
 class ApiClient:

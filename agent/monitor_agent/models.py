@@ -23,15 +23,32 @@ class CheckResult:
     available: bool
     latency_ms: int | None
     error: str | None
+    request_id: int | None = None
 
     def to_payload(self) -> dict:
-        return {
+        payload = {
             "service_id": self.service_id,
             "checked_at": self.checked_at.isoformat(timespec="milliseconds"),
             "available": self.available,
             "latency_ms": self.latency_ms,
             "error": self.error,
         }
+        if self.request_id is not None:
+            payload["request_id"] = self.request_id
+        return payload
+
+
+@dataclass(frozen=True)
+class ManualCheckRequest:
+    request_id: int
+    service: ServiceConfig
+
+
+@dataclass(frozen=True)
+class SseEvent:
+    event: str
+    data: str
+    id: str | None = None
 
 
 class ConfigChangeKind(Enum):
