@@ -33,8 +33,10 @@ modules/<modulo>/
 
 ## Testes (`api/`)
 
-- Vitest 4 (`npm test`). Não usar o Vitest 5: ele não declara suporte ao Node 25, que é o usado aqui.
-- Testes ficam em `modules/<modulo>/tests/<arquivo>.test.ts`.
+- Vitest 4. Não usar o Vitest 5: ele não declara suporte ao Node 25, que é o usado aqui.
+- Dois projetos no `vitest.config.ts`: `npm test` roda os unitários (sem banco) e `npm run test:e2e` roda os e2e (precisa do Postgres do docker compose). `npm run test:all` roda os dois.
+- Testes unitários ficam em `modules/<modulo>/tests/<arquivo>.test.ts`. Testes e2e ficam em `api/tests/e2e/<fluxo>.e2e.test.ts` e usam `buildApp()` + `app.inject`, sem subir porta.
+- O e2e usa um banco próprio: o nome do `DATABASE_URL` com sufixo `_test` (ou `E2E_DATABASE_URL`). O `globalSetup` aplica as migrations com `migrate deploy` e o teste faz `TRUNCATE` no início; a trava `assertIsTestDatabase` recusa qualquer banco que não termine em `_test`. Nunca apontar o e2e para o banco de desenvolvimento.
 - Teste unitário de service mocka o Prisma com `vi.mock("…/infra/database/prisma.js")`: não depende de banco, e o `env.ts` nem é carregado.
 - Para cada regra, testar o caminho feliz e cada erro que ela pode lançar, conferindo a classe do erro, o `statusCode` e o `code`. Erros que não são de negócio têm que ser repassados intactos, sem virar `AppError`.
 

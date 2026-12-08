@@ -153,6 +153,8 @@ Detalhes da implementação:
 3. **P2, robustez:** fila de reenvio no agente, mensagens de erro na tela.
 4. **P3:** testes automatizados da API (auth e vínculo), README completo.
 
+Testes da API em duas camadas: unitários dos services com o Prisma mockado, e um e2e do fluxo completo pela HTTP (cadastrar agente, cadastrar serviço, agente buscar a config, enviar coletas, consultar o histórico e a listagem), num banco `_test` separado do de desenvolvimento.
+
 Distribuição aproximada das 2h: 10 min de planejamento, 30 de API e banco, 25 de agente, 30 de web, 15 de testes manuais e ajustes, 10 de documentação.
 
 ## 11. Fora do escopo por enquanto
