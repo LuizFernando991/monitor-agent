@@ -65,7 +65,7 @@ src/
   App.tsx         tela única
   api/            http.ts (fetch + ApiRequestError), <recurso>.api.ts, query-keys.ts (POLLING_INTERVAL_MS)
   hooks/          use-<recurso>.ts com useQuery/useMutation (React Query)
-  components/     Dashboard → Summary + AgentSection → ServiceCard (StatusBar, IntervalField, ServiceActions); CreateServiceForm
+  components/     Dashboard → Summary + AgentSection → ServiceCard (StatusBar, IntervalField, ServiceActions); CreateAgentForm (AgentTokenNotice); CreateServiceForm
   schemas/        schemas Zod dos formulários (números chegam como texto e o Zod converte)
   helpers/        funções puras (formatação, rótulos)
   types/          todos os types (api.types.ts espelha as respostas da API, components.types.ts as props)

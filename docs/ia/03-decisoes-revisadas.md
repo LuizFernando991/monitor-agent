@@ -79,3 +79,10 @@ Este é o melhor exemplo de código que revisei e corrigi.
 - **O que pedi:** um visual de serviço de monitoramento, com barra de histórico de status por serviço e os serviços agrupados por agente.
 - **Como ficou:** um resumo no topo (online, offline, pausados, agente parado e agentes rodando) e uma seção por agente. Cada serviço tem a barra das últimas 40 coletas (verde online, vermelho offline e cinza sem dado; ao passar o mouse aparece horário, latência ou erro), o uptime e a latência média dessa janela.
 - **Mudança no back-end:** em vez de a tela buscar o histórico de cada serviço em uma requisição separada a cada 3s, o `GET /api/services` passou a trazer `recent_checks`. As coletas de todos os serviços vêm numa query só, com `unnest(ids) CROSS JOIN LATERAL (... ORDER BY checked_at DESC LIMIT 40)`, e o `EXPLAIN` mostrou que ela usa o índice `(service_id, checked_at DESC)` com `Limit` por serviço. Isso também substituiu o `include` com `take: 1`, que não garantia limitar a leitura no banco por serviço.
+
+## 12. Criação de agentes pela tela
+
+- **O que a IA tinha feito:** a criação de agente existia só na API (`POST /api/agents`) e no seed, porque o PDF pede apenas o cadastro de serviços na tela, com o agente escolhido entre os existentes.
+- **O que pedi:** um formulário na tela para criar agentes.
+- **Como ficou:** o card "Novo agente" fica acima do cadastro de serviço. Nome vazio é barrado no front, e nome duplicado volta da API como 409 e aparece no próprio campo. Depois de criar, a tela mostra o token uma única vez num aviso com botão de copiar e com a instrução de colocar `AGENT_TOKEN` no `.env` ou passar na linha de comando (o agente dá prioridade à variável de ambiente sobre o `.env`, então dá para rodar um segundo agente sem mexer no arquivo). O token fica só no estado da mutation e some ao fechar o aviso.
+- **Consequência:** o risco que já estava registrado (o `POST /api/agents` não tem autenticação) fica mais exposto, porque agora basta abrir a tela para gerar um token de agente. Esse agente só enxerga os serviços vinculados a ele, mas em produção a rota precisaria de uma chave de admin ou de login na web.

@@ -138,6 +138,7 @@ Detalhes da implementação:
 
 - Resumo no topo (online, offline, pausados, agente parado, agentes rodando) e os serviços agrupados por agente, com o status do agente e "visto há X s" no cabeçalho de cada grupo.
 - Cada serviço tem uma barra com as últimas 40 coletas (verde online, vermelho offline, cinza sem dado), uptime e latência média dessa janela.
+- Formulário de novo agente: nome. Depois de criar, o token aparece uma única vez, com botão de copiar.
 - Formulário de cadastro: nome, host, porta, agente (select).
 - Tabela com nome, endereço, porta, campo editável de intervalo (salva no blur ou Enter), coleta (Ativa/Pausada), disponibilidade (Online/Offline/Pausado/Agente parado/Sem dados), última coleta e as ações Pausar/Retomar e Excluir.
 - Painel de histórico do serviço selecionado: horário, online/offline, latência e erro.
@@ -164,7 +165,7 @@ Distribuição aproximada das 2h: 10 min de planejamento, 30 de API e banco, 25 
 - **Polling** dá alguns segundos de atraso entre a ação na tela e o efeito no agente. É aceitável aqui; o caminho seria SSE ou long-polling.
 - **Relógio do agente** pode estar dessincronizado. Guardamos `checked_at` (agente) e `received_at` (servidor).
 - **Sem HTTPS e sem login na web:** fora do escopo, documentado.
-- **`POST /api/agents` sem proteção:** como `/api/*` não tem login, quem acessa a API consegue criar um agente e obter um token. Esse agente só enxerga os serviços vinculados a ele, mas poderia receber serviços novos. Mitigação em produção: proteger a rota com uma chave de admin (`X-Admin-Key` vinda de variável de ambiente) ou login na web.
+- **`POST /api/agents` sem proteção:** como `/api/*` não tem login, quem acessa a API, ou a própria tela pelo formulário de novo agente, consegue criar um agente e obter um token. Esse agente só enxerga os serviços vinculados a ele, mas poderia receber serviços novos. Mitigação em produção: proteger a rota com uma chave de admin (`X-Admin-Key` vinda de variável de ambiente) ou login na web.
 - **Fila do agente em memória:** perde resultados se o agente reiniciar enquanto a API estiver fora. A solução seria persistir em SQLite local.
 - **Pausa concorrente com envio de resultado:** o `POST /agent/results` lê o serviço e depois grava a coleta, em duas queries. Se o serviço for pausado exatamente entre as duas, uma coleta feita antes da pausa é gravada. O efeito é inofensivo, porque a coleta é real e anterior à pausa. Para fechar a janela, bastaria ler o serviço com `SELECT ... FOR SHARE` numa transação.
 - **Um agente por serviço:** o vínculo é 1:N (agente:serviços), sem failover entre agentes.
