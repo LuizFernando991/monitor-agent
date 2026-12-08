@@ -9,10 +9,11 @@ import {
   listServices,
   updateService,
 } from "../services.service.js";
-import type { ServiceWithRelations } from "../types/services.types.js";
+import type { ServiceWithAgent } from "../types/services.types.js";
 
 vi.mock("../../../infra/database/prisma.js", () => ({
   prisma: {
+    $queryRaw: vi.fn(),
     agent: { findUnique: vi.fn() },
     service: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn(), delete: vi.fn() },
     checkResult: { findMany: vi.fn() },
@@ -26,14 +27,12 @@ const createServiceInDb = prisma.service.create as unknown as Mock;
 const updateManyServices = prisma.service.updateMany as unknown as Mock;
 const hardDeleteService = prisma.service.delete as unknown as Mock;
 const findManyCheckResults = prisma.checkResult.findMany as unknown as Mock;
+const queryRecentChecks = prisma.$queryRaw as unknown as Mock;
 
 const NOW = new Date("2026-12-08T12:00:00.000Z");
 const SECONDS_AGO = (seconds: number) => new Date(NOW.getTime() - seconds * 1000);
 
-const expectedInclude = {
-  agent: true,
-  results: { orderBy: { checkedAt: "desc" }, take: 1 },
-};
+const expectedInclude = { agent: true };
 
 function buildAgent(overrides: Partial<Agent> = {}): Agent {
   return {
@@ -59,7 +58,7 @@ function buildCheckResult(overrides: Partial<CheckResult> = {}): CheckResult {
   };
 }
 
-function buildService(overrides: Partial<ServiceWithRelations> = {}): ServiceWithRelations {
+function buildService(overrides: Partial<ServiceWithAgent> = {}): ServiceWithAgent {
   return {
     id: 1,
     name: "Web local",
@@ -72,7 +71,6 @@ function buildService(overrides: Partial<ServiceWithRelations> = {}): ServiceWit
     createdAt: SECONDS_AGO(600),
     updatedAt: SECONDS_AGO(60),
     agent: buildAgent(),
-    results: [],
     ...overrides,
   };
 }
@@ -99,6 +97,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
   vi.resetAllMocks();
+  queryRecentChecks.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -127,7 +126,8 @@ describe("listServices", () => {
 
     it("converte cada serviço para o formato da API, com a última coleta", async () => {
       const lastResult = buildCheckResult({ available: true, latencyMs: 4 });
-      findManyServices.mockResolvedValue([buildService({ results: [lastResult] })]);
+      findManyServices.mockResolvedValue([buildService()]);
+      queryRecentChecks.mockResolvedValue([lastResult]);
 
       const [service] = await listServices();
 
@@ -149,15 +149,67 @@ describe("listServices", () => {
           latency_ms: 4,
           error: null,
         },
+        recent_checks: [
+          {
+            id: 10,
+            checked_at: lastResult.checkedAt,
+            received_at: lastResult.receivedAt,
+            available: true,
+            latency_ms: 4,
+            error: null,
+          },
+        ],
         created_at: SECONDS_AGO(600),
         updated_at: SECONDS_AGO(60),
       });
     });
 
-    it("mostra serviço pausado como pausado, mesmo com a última coleta offline", async () => {
-      findManyServices.mockResolvedValue([
-        buildService({ paused: true, results: [buildCheckResult({ available: false })] }),
+    it("busca as coletas recentes de todos os serviços numa query só, com o limite por serviço", async () => {
+      findManyServices.mockResolvedValue([buildService({ id: 1 }), buildService({ id: 2 })]);
+
+      await listServices();
+
+      expect(queryRecentChecks).toHaveBeenCalledOnce();
+      const [, serviceIds, limit] = queryRecentChecks.mock.calls[0]!;
+      expect(serviceIds).toEqual([1, 2]);
+      expect(limit).toBe(40);
+    });
+
+    it("não consulta coletas quando não há serviços", async () => {
+      findManyServices.mockResolvedValue([]);
+
+      await listServices();
+
+      expect(queryRecentChecks).not.toHaveBeenCalled();
+    });
+
+    it("entrega a cada serviço só as coletas dele, da mais antiga para a mais recente", async () => {
+      findManyServices.mockResolvedValue([buildService({ id: 1 }), buildService({ id: 2 })]);
+      queryRecentChecks.mockResolvedValue([
+        buildCheckResult({ id: 3, serviceId: 1, checkedAt: SECONDS_AGO(5), available: false }),
+        buildCheckResult({ id: 1, serviceId: 1, checkedAt: SECONDS_AGO(20) }),
+        buildCheckResult({ id: 2, serviceId: 2, checkedAt: SECONDS_AGO(10) }),
       ]);
+
+      const [first, second] = await listServices();
+
+      expect(first!.recent_checks.map((check) => check.id)).toEqual([1, 3]);
+      expect(first!.last_check).toMatchObject({ id: 3, available: false });
+      expect(first!.availability).toBe("offline");
+      expect(second!.recent_checks.map((check) => check.id)).toEqual([2]);
+    });
+
+    it("serviço sem coletas vem com histórico vazio e disponibilidade desconhecida", async () => {
+      findManyServices.mockResolvedValue([buildService()]);
+
+      const [service] = await listServices();
+
+      expect(service).toMatchObject({ recent_checks: [], last_check: null, availability: "unknown" });
+    });
+
+    it("mostra serviço pausado como pausado, mesmo com a última coleta offline", async () => {
+      findManyServices.mockResolvedValue([buildService({ paused: true })]);
+      queryRecentChecks.mockResolvedValue([buildCheckResult({ available: false })]);
 
       const [service] = await listServices();
 
@@ -165,12 +217,8 @@ describe("listServices", () => {
     });
 
     it("não mostra o último online como atual quando o agente parou", async () => {
-      findManyServices.mockResolvedValue([
-        buildService({
-          agent: buildAgent({ lastSeenAt: SECONDS_AGO(60) }),
-          results: [buildCheckResult({ available: true })],
-        }),
-      ]);
+      findManyServices.mockResolvedValue([buildService({ agent: buildAgent({ lastSeenAt: SECONDS_AGO(60) }) })]);
+      queryRecentChecks.mockResolvedValue([buildCheckResult({ available: true })]);
 
       const [service] = await listServices();
 
