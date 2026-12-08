@@ -25,3 +25,10 @@ Mudanças feitas sobre a resposta inicial da IA durante o planejamento, em ordem
 - **Ideia nossa, não estava na resposta inicial.**
 - **Decisão:** usar o polling de config como heartbeat (`last_seen_at`) e calcular o status na leitura (menos de 15s significa rodando).
 - **Motivo:** sem isso, se o agente cair, a tela continua mostrando o último Online/Offline como se fosse atual.
+
+## 5. `check_results` sem `agent_id`
+
+- **IA propôs:** guardar o `agent_id` em cada resultado de coleta, além do `service_id`.
+- **O que decidi:** tirei a coluna. O resultado já aponta para o serviço, e o serviço aponta para o agente, então o `agent_id` ali era informação duplicada. A especificação também só pede o serviço e o horário em cada coleta.
+- **Trade-off:** se um serviço pudesse mudar de agente, o histórico perderia a informação de qual agente fez cada coleta antiga. A API não permite essa troca, então o caso não existe hoje. Se um dia existir, a coluna volta numa migration nova.
+- **Como foi aplicado:** direto na migration `init`. Ela ainda não tinha sido versionada, então não fazia sentido carregar uma segunda migration só para desfazer uma coluna que nunca chegou a existir para ninguém.

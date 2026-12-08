@@ -54,7 +54,7 @@ services (
 )
 
 check_results (
-  id bigserial PK, service_id int REFERENCES services, agent_id int REFERENCES agents,
+  id serial PK, service_id int REFERENCES services,   -- o agente vem por services.agent_id
   checked_at timestamptz NOT NULL,      -- horário informado pelo agente
   received_at timestamptz DEFAULT now(),
   available boolean NOT NULL, latency_ms int, error text
