@@ -2,6 +2,7 @@ import { useState } from "react";
 import { describeError } from "../helpers/form-errors";
 import { useDeleteService, useUpdateService } from "../hooks/use-service-mutations";
 import type { ServiceRowProps } from "../types/components.types";
+import { PauseIcon, PlayIcon, TrashIcon } from "./Icons";
 
 export function ServiceActions({ service }: ServiceRowProps) {
   const updateService = useUpdateService();
@@ -25,20 +26,27 @@ export function ServiceActions({ service }: ServiceRowProps) {
     <div className="actions">
       {confirmingDelete ? (
         <>
-          <span className="small">Excluir {service.name}?</span>
+          <span className="actions__question">Excluir {service.name}?</span>
           <button type="button" className="button button--danger" onClick={confirmDelete} disabled={busy}>
             {deleteService.isPending ? "Excluindo…" : "Confirmar"}
           </button>
-          <button type="button" className="button" onClick={() => setConfirmingDelete(false)} disabled={busy}>
+          <button type="button" className="button button--ghost" onClick={() => setConfirmingDelete(false)} disabled={busy}>
             Cancelar
           </button>
         </>
       ) : (
         <>
-          <button type="button" className="button" onClick={togglePause} disabled={busy}>
+          <button type="button" className="button button--ghost" onClick={togglePause} disabled={busy}>
+            {service.paused ? <PlayIcon /> : <PauseIcon />}
             {updateService.isPending ? "Salvando…" : service.paused ? "Retomar" : "Pausar"}
           </button>
-          <button type="button" className="button button--danger-outline" onClick={() => setConfirmingDelete(true)} disabled={busy}>
+          <button
+            type="button"
+            className="button button--ghost button--ghost-danger"
+            onClick={() => setConfirmingDelete(true)}
+            disabled={busy}
+          >
+            <TrashIcon />
             Excluir
           </button>
         </>

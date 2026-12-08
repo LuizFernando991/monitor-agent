@@ -41,6 +41,17 @@ export type Service = {
   updated_at: string;
 };
 
+export type CheckRequestStatus = "pending" | "done" | "expired";
+
+export type CheckRequest = {
+  id: number;
+  service_id: number;
+  status: CheckRequestStatus;
+  requested_at: string;
+  completed_at: string | null;
+  result: CheckResult | null;
+};
+
 export type ApiErrorBody = {
   error: {
     code: string;

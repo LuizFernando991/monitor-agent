@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { useManualCheck } from "../hooks/use-manual-check";
 import type { Agent, CheckResult, CreatedAgent, Service } from "./api.types";
 
 export type ErrorBannerProps = {
@@ -41,3 +42,19 @@ export type AgentTokenNoticeProps = {
   agent: CreatedAgent;
   onClose: () => void;
 };
+
+export type IconProps = {
+  children: ReactNode;
+};
+
+export type ManualCheckState = ReturnType<typeof useManualCheck>;
+
+export type ManualCheckProps = {
+  service: Service;
+  manualCheck: ManualCheckState;
+};
+
+export type ManualCheckResultProps = {
+  manualCheck: ManualCheckState;
+};
+

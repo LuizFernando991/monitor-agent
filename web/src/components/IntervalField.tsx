@@ -41,20 +41,23 @@ export function IntervalField({ service }: ServiceRowProps) {
 
   return (
     <form className="interval" onSubmit={save} noValidate>
-      <input
-        id={`interval-${service.id}`}
-        aria-label={`Intervalo de ${service.name} em segundos`}
-        className={errorMessage ? "interval__input interval__input--invalid" : "interval__input"}
-        type="number"
-        min={1}
-        step={1}
-        disabled={isSubmitting}
-        {...register("interval_seconds", { onBlur: () => void save() })}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") reset({ interval_seconds: service.interval_seconds });
-        }}
-      />
-      <span className="muted">s</span>
+      <label className={errorMessage ? "input-group input-group--invalid" : "input-group"}>
+        <span className="input-group__label">Intervalo</span>
+        <input
+          id={`interval-${service.id}`}
+          aria-label={`Intervalo de ${service.name} em segundos`}
+          className="input-group__input"
+          type="number"
+          min={1}
+          step={1}
+          disabled={isSubmitting}
+          {...register("interval_seconds", { onBlur: () => void save() })}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") reset({ interval_seconds: service.interval_seconds });
+          }}
+        />
+        <span className="input-group__suffix">s</span>
+      </label>
       {errorMessage && (
         <div className="field__error" role="alert">
           {errorMessage}

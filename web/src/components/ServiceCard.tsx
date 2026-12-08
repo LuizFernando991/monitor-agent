@@ -1,7 +1,9 @@
 import { formatDateTime } from "../helpers/format";
 import { averageLatency, computeUptime, formatUptime } from "../helpers/uptime";
+import { useManualCheck } from "../hooks/use-manual-check";
 import type { ServiceRowProps } from "../types/components.types";
 import { IntervalField } from "./IntervalField";
+import { ManualCheckButton, ManualCheckResult } from "./ManualCheck";
 import { ServiceActions } from "./ServiceActions";
 import { StatusBar } from "./StatusBar";
 import { AvailabilityBadge } from "./StatusBadge";
@@ -10,6 +12,7 @@ export function ServiceCard({ service }: ServiceRowProps) {
   const uptime = computeUptime(service.recent_checks);
   const latency = averageLatency(service.recent_checks);
   const lastCheck = service.last_check;
+  const manualCheck = useManualCheck(service.id);
 
   return (
     <article className={`service service--${service.availability}`}>
@@ -37,15 +40,17 @@ export function ServiceCard({ service }: ServiceRowProps) {
       <StatusBar checks={service.recent_checks} faded={service.paused} />
 
       <footer className="service__footer">
-        <span className="muted small">
-          Última coleta: {formatDateTime(lastCheck?.checked_at ?? null)}
-          {lastCheck && !lastCheck.available && lastCheck.error && <> · {lastCheck.error}</>}
-        </span>
-        <div className="service__controls">
-          <label className="small muted" htmlFor={`interval-${service.id}`}>
-            Intervalo
-          </label>
+        <div className="service__meta">
+          <span className="muted small">
+            Última coleta: {formatDateTime(lastCheck?.checked_at ?? null)}
+            {lastCheck && !lastCheck.available && lastCheck.error && <> · {lastCheck.error}</>}
+          </span>
+          <ManualCheckResult manualCheck={manualCheck} />
+        </div>
+        <div className="toolbar">
           <IntervalField service={service} />
+          <ManualCheckButton service={service} manualCheck={manualCheck} />
+          <span className="toolbar__divider" aria-hidden="true" />
           <ServiceActions service={service} />
         </div>
       </footer>
