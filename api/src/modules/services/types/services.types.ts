@@ -4,7 +4,7 @@ import type { createServiceSchema, updateServiceSchema } from "../services.schem
 
 export type Availability = "online" | "offline" | "paused" | "agent_stopped" | "unknown";
 
-export type ServiceWithRelations = Prisma.ServiceGetPayload<{ include: { agent: true; results: true } }>;
+export type ServiceWithAgent = Prisma.ServiceGetPayload<{ include: { agent: true } }>;
 
 export type CreateServiceInput = z.infer<typeof createServiceSchema>;
 export type UpdateServiceInput = z.infer<typeof updateServiceSchema>;

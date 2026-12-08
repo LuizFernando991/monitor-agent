@@ -1,6 +1,6 @@
 import type { CheckResult } from "../../../generated/prisma/client.js";
 import { getAgentStatus } from "../../agents/helpers/agent-status.js";
-import type { ServiceWithRelations } from "../types/services.types.js";
+import type { ServiceWithAgent } from "../types/services.types.js";
 import { resolveAvailability } from "./availability.js";
 
 export function toCheckResultDto(result: CheckResult) {
@@ -14,9 +14,9 @@ export function toCheckResultDto(result: CheckResult) {
   };
 }
 
-export function toServiceDto(service: ServiceWithRelations, now: Date) {
+export function toServiceDto(service: ServiceWithAgent, recentChecks: CheckResult[], now: Date) {
   const agentStatus = getAgentStatus(service.agent.lastSeenAt, now);
-  const lastResult = service.results[0];
+  const lastResult = recentChecks.at(-1);
   return {
     id: service.id,
     name: service.name,
@@ -28,6 +28,7 @@ export function toServiceDto(service: ServiceWithRelations, now: Date) {
     availability: resolveAvailability(service.paused, agentStatus, lastResult),
     agent: { id: service.agent.id, name: service.agent.name, status: agentStatus },
     last_check: lastResult ? toCheckResultDto(lastResult) : null,
+    recent_checks: recentChecks.map(toCheckResultDto),
     created_at: service.createdAt,
     updated_at: service.updatedAt,
   };
