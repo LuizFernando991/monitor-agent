@@ -3,7 +3,12 @@ import { type CheckResult, Prisma } from "../../../generated/prisma/client.js";
 import { prisma } from "../../../infra/database/prisma.js";
 import { AppError, ConflictError, NotFoundError, UnauthorizedError, ValidationError } from "../../../shared/errors.js";
 import { hashAgentToken } from "../../../shared/security/token.js";
-import { authenticateAgent, listAgentServices, recordCheckResult } from "../agent-api.service.js";
+import {
+  authenticateAgent,
+  listAgentServices,
+  listPendingCheckRequests,
+  recordCheckResult,
+} from "../agent-api.service.js";
 import type { RecordCheckResultInput } from "../types/agent-api.types.js";
 
 vi.mock("../../../infra/database/prisma.js", () => ({
@@ -11,6 +16,8 @@ vi.mock("../../../infra/database/prisma.js", () => ({
     agent: { update: vi.fn() },
     service: { findMany: vi.fn(), findFirst: vi.fn() },
     checkResult: { create: vi.fn() },
+    checkRequest: { findMany: vi.fn() },
+    $transaction: vi.fn(),
   },
 }));
 
@@ -18,6 +25,8 @@ const updateAgent = prisma.agent.update as unknown as Mock;
 const findManyServices = prisma.service.findMany as unknown as Mock;
 const findFirstService = prisma.service.findFirst as unknown as Mock;
 const createCheckResult = prisma.checkResult.create as unknown as Mock;
+const findManyCheckRequests = prisma.checkRequest.findMany as unknown as Mock;
+const runTransaction = prisma.$transaction as unknown as Mock;
 
 const NOW = new Date("2026-12-08T12:00:00.000Z");
 const SECONDS_FROM_NOW = (seconds: number) => new Date(NOW.getTime() + seconds * 1000);
@@ -278,6 +287,142 @@ describe("recordCheckResult", () => {
       createCheckResult.mockRejectedValue(CONNECTION_ERROR);
 
       await expectPassedThrough(recordCheckResult(1, input), CONNECTION_ERROR);
+    });
+  });
+});
+
+describe("recordCheckResult com pedido de verificação manual", () => {
+  const manualInput: RecordCheckResultInput = {
+    service_id: 8,
+    checked_at: SECONDS_FROM_NOW(-1),
+    available: true,
+    latency_ms: 2,
+    error: null,
+    request_id: 30,
+  };
+  const transactionClient = {
+    checkResult: { create: vi.fn() },
+    checkRequest: { updateMany: vi.fn() },
+  };
+  const storedManualResult = {
+    id: 9,
+    serviceId: 8,
+    checkedAt: manualInput.checked_at,
+    receivedAt: NOW,
+    available: true,
+    latencyMs: 2,
+    error: null,
+  };
+
+  beforeEach(() => {
+    findFirstService.mockResolvedValue({ id: 8, paused: false, deletedAt: null });
+    runTransaction.mockImplementation(async (callback: (client: typeof transactionClient) => unknown) =>
+      callback(transactionClient),
+    );
+    transactionClient.checkResult.create.mockResolvedValue(storedManualResult);
+    transactionClient.checkRequest.updateMany.mockResolvedValue({ count: 1 });
+  });
+
+  describe("sucesso", () => {
+    it("grava a coleta e conclui o pedido na mesma transação", async () => {
+      await recordCheckResult(1, manualInput);
+
+      expect(runTransaction).toHaveBeenCalledTimes(1);
+      expect(createCheckResult).not.toHaveBeenCalled();
+      expect(transactionClient.checkResult.create).toHaveBeenCalledWith({
+        data: { serviceId: 8, checkedAt: manualInput.checked_at, available: true, latencyMs: 2, error: null },
+      });
+      expect(transactionClient.checkRequest.updateMany).toHaveBeenCalledWith({
+        where: { id: 30, serviceId: 8, status: "pending" },
+        data: { status: "done", completedAt: NOW, checkResultId: 9 },
+      });
+    });
+
+    it("só conclui pedido pendente do próprio serviço (pedido de outro serviço ou já concluído fica intacto)", async () => {
+      transactionClient.checkRequest.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(recordCheckResult(1, manualInput)).resolves.toMatchObject({ id: 9, service_id: 8 });
+    });
+
+    it("coleta sem request_id não abre transação", async () => {
+      createCheckResult.mockResolvedValue(storedManualResult);
+      const { request_id: _ignored, ...scheduledInput } = manualInput;
+
+      await recordCheckResult(1, scheduledInput);
+
+      expect(runTransaction).not.toHaveBeenCalled();
+      expect(createCheckResult).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("erros", () => {
+    it("repassa erro do banco dentro da transação sem convertê-lo", async () => {
+      transactionClient.checkRequest.updateMany.mockRejectedValue(CONNECTION_ERROR);
+
+      await expectPassedThrough(recordCheckResult(1, manualInput), CONNECTION_ERROR);
+    });
+
+    it("não abre transação quando o serviço está pausado (409)", async () => {
+      findFirstService.mockResolvedValue({ id: 8, paused: true, deletedAt: null });
+
+      await expect(recordCheckResult(1, manualInput)).rejects.toBeInstanceOf(ConflictError);
+      expect(runTransaction).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("listPendingCheckRequests", () => {
+  const service = {
+    id: 8,
+    name: "web",
+    host: "localhost",
+    port: 9001,
+    agentId: 1,
+    intervalSeconds: 15,
+    paused: false,
+    deletedAt: null,
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+
+  describe("sucesso", () => {
+    it("busca só pedidos pendentes e dentro do prazo, de serviços ativos do agente", async () => {
+      findManyCheckRequests.mockResolvedValue([]);
+
+      await listPendingCheckRequests(1);
+
+      expect(findManyCheckRequests).toHaveBeenCalledWith({
+        where: {
+          status: "pending",
+          requestedAt: { gte: SECONDS_FROM_NOW(-60) },
+          service: { agentId: 1, deletedAt: null, paused: false },
+        },
+        include: { service: true },
+        orderBy: { id: "asc" },
+      });
+    });
+
+    it("devolve cada pedido como evento com a configuração do serviço", async () => {
+      findManyCheckRequests.mockResolvedValue([{ id: 30, serviceId: 8, service }]);
+
+      await expect(listPendingCheckRequests(1)).resolves.toEqual([
+        {
+          type: "check-request",
+          id: "30",
+          data: {
+            request_id: 30,
+            service: { id: 8, name: "web", host: "localhost", port: 9001, interval_seconds: 15 },
+          },
+        },
+      ]);
+    });
+  });
+
+  describe("erros", () => {
+    it("repassa erros do banco sem convertê-los", async () => {
+      findManyCheckRequests.mockRejectedValue(CONNECTION_ERROR);
+
+      await expectPassedThrough(listPendingCheckRequests(1), CONNECTION_ERROR);
     });
   });
 });

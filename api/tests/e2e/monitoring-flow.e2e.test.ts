@@ -2,14 +2,9 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { prisma } from "../../src/infra/database/prisma.js";
-import { assertIsTestDatabase } from "./e2e-database-url.js";
+import { resetDatabase } from "./e2e-database.js";
 
 let app: FastifyInstance;
-
-async function resetDatabase() {
-  assertIsTestDatabase(process.env.DATABASE_URL ?? "");
-  await prisma.$executeRaw`TRUNCATE check_results, services, agents RESTART IDENTITY CASCADE`;
-}
 
 function secondsAgo(seconds: number): string {
   return new Date(Date.now() - seconds * 1000).toISOString();
