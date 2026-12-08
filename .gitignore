@@ -1,0 +1,21 @@
+# Anotações locais (não versionadas)
+PASSOS.md
+
+# Variáveis de ambiente com segredos
+.env
+*.env.local
+
+# Node
+node_modules/
+dist/
+*.log
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Editor / SO
+.DS_Store
+.idea/

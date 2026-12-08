@@ -1,0 +1,161 @@
+# Planejamento: Monitoramento de serviços
+
+## 1. Interpretação
+
+O time quer saber se serviços (host:porta) em servidores de laboratório estão no ar, sem entrar nesses servidores. Um **agente Python** roda perto dos serviços, testa conexão TCP e reporta para uma **API**. A **tela web** cadastra e configura os serviços e mostra o estado atual e o histórico.
+
+Três conceitos que não podem se misturar:
+
+- **Disponibilidade** (online/offline): resultado do teste TCP.
+- **Estado da coleta** (ativa/pausada): se o agente deve testar o serviço. Serviço pausado aparece como "Pausado", nunca como "Offline".
+- **Status do agente** (rodando/parado): se o agente está falando com a API. Com o agente parado, o último resultado dos serviços dele fica velho e não pode ser mostrado como se fosse atual.
+
+## 2. Componentes
+
+| Componente | Tecnologia | Papel |
+|---|---|---|
+| `web/` | React + TypeScript (Vite) | Tela única: lista, cadastro, pausa/retomada, intervalo, histórico |
+| `api/` | Node + Fastify + TypeScript, Prisma (ORM), Zod para validação | API REST, regras de negócio, autenticação do agente |
+| `db` | PostgreSQL (docker compose) | Persistência |
+| `agent/` | Python 3 (stdlib + `requests`) | Coleta TCP e sincronização de config |
+
+> Backend em Fastify/TS para compartilhar a linguagem com o front. Prisma para schema, migrations e queries tipadas. As constraints que o `schema.prisma` não expressa (CHECKs) são escritas à mão na migration.
+
+## 3. Comunicação
+
+```
+[Web] --HTTP polling (3s)--> [API] <--HTTP polling (Bearer token)-- [Agente] --TCP--> [Serviços]
+                               |
+                          [PostgreSQL]
+```
+
+- **Tudo é pull.** O agente sempre chama a API; a API nunca abre conexão com o agente. Não precisa abrir porta no servidor de laboratório.
+- A web faz polling simples (sem WebSocket) para ver resultados novos.
+- O agente sincroniza a config a cada ~5s. É assim que intervalo, pausa e exclusão chegam a ele sem reiniciar.
+
+## 4. Banco de dados
+
+Modelado em `api/prisma/schema.prisma`. A estrutura equivalente em SQL:
+
+```sql
+agents (
+  id serial PK, name text, token_hash text UNIQUE,  -- sha256 do token, nunca o token puro
+  last_seen_at timestamptz                          -- atualizado a cada chamada autenticada do agente
+)
+
+services (
+  id serial PK, name text NOT NULL, host text NOT NULL,
+  port int NOT NULL CHECK (port BETWEEN 1 AND 65535),
+  agent_id int NOT NULL REFERENCES agents,
+  interval_seconds int NOT NULL DEFAULT 15 CHECK (interval_seconds > 0),
+  paused boolean NOT NULL DEFAULT false,
+  deleted_at timestamptz,               -- soft delete: o histórico continua existindo
+  created_at, updated_at
+)
+
+check_results (
+  id bigserial PK, service_id int REFERENCES services, agent_id int REFERENCES agents,
+  checked_at timestamptz NOT NULL,      -- horário informado pelo agente
+  received_at timestamptz DEFAULT now(),
+  available boolean NOT NULL, latency_ms int, error text
+)
+```
+
+O status do agente **não é gravado**, é calculado na leitura: `running` se `last_seen_at` tem menos de 15s (3 ciclos de polling), senão `stopped`. Assim não precisa de job em segundo plano para marcar agente parado, e o status nunca fica desatualizado no banco.
+
+**Pegadinha do Prisma:** os `CHECK` (porta, intervalo) não existem no `schema.prisma`. Fluxo: `prisma migrate dev --create-only`, acrescentar esse SQL no `migration.sql` gerado e só então aplicar. Seed com `prisma db seed` criando um agente de exemplo.
+
+## 5. API
+
+**Web** (sem login, conforme o escopo):
+
+| Método | Rota | O que faz |
+|---|---|---|
+| GET | `/api/agents` | Lista agentes com `status` (`running`/`stopped`) e `last_seen_at`. Usada no select do cadastro e no painel de agentes. Nunca devolve token nem hash |
+| POST | `/api/agents` | Cria `{name}`. Gera o token, grava só o hash e devolve `{id, name, token}` com 201. **O token aparece só nesta resposta** |
+| GET | `/api/services` | Serviços não excluídos + último resultado + status do agente vinculado |
+| POST | `/api/services` | Cria `{name, host, port, agent_id, interval_seconds?}` |
+| PATCH | `/api/services/:id` | Altera `interval_seconds` e/ou `paused` |
+| DELETE | `/api/services/:id` | Soft delete |
+| GET | `/api/services/:id/history` | Últimos resultados |
+
+**Agente** (header `Authorization: Bearer <token>`):
+
+| Método | Rota | O que faz |
+|---|---|---|
+| GET | `/agent/services` | Config dos serviços **dele**, ativos e não excluídos (polling a cada ~5s) |
+| POST | `/agent/results` | Envia resultado de coleta |
+
+Respostas de erro: 400 para validação, 401 para token ausente ou inválido, 404 para serviço que não existe ou não é do agente (não revela se existe), 409 para serviço pausado ou excluído.
+
+## 6. Autenticação e segurança do agente
+
+- Cada agente tem um token aleatório, gerado no `POST /api/agents` com `crypto.randomBytes(32)`. O banco guarda só o **sha256** dele, e o token é mostrado uma única vez. O agente lê o token de variável de ambiente (`AGENT_TOKEN`), nunca do código.
+- Um middleware nas rotas `/agent/*` resolve o token para um `agent_id`. **Toda query do agente filtra por `agent_id`**. É isso que impede operar sobre serviço não vinculado. O mesmo middleware atualiza `last_seen_at`, então qualquer chamada válida conta como heartbeat; token inválido não atualiza nada.
+- `POST /agent/results` valida: serviço é do agente, não está pausado nem excluído (senão 409, e o resultado é descartado), e `checked_at` não está no futuro além de uma pequena tolerância.
+- Sem execução de comandos: o agente só faz `socket.create_connection((host, port), timeout)`. Nada de `subprocess`, `ping` ou shell. Host e porta são validados na API (hostname/IP com regex e tamanho máximo, porta entre 1 e 65535).
+- Em produção: HTTPS entre agente e API, rotação de token. Fica como limitação documentada.
+
+## 7. Agente Python: como funciona
+
+Um loop principal com tick de 1s:
+
+1. **A cada ~5s:** `GET /agent/services` atualiza um dicionário `{service_id: config}`. Serviço que sumiu (pausado ou excluído) sai da agenda. Serviço novo ou retomado entra com execução imediata. Se o intervalo mudou, o próximo agendamento vira `última_execução + novo_intervalo`.
+2. **A cada tick:** os serviços com `next_due <= agora` vão para um `ThreadPoolExecutor`, que faz o teste TCP com timeout de 3s em paralelo, para que um serviço offline não atrase os outros.
+3. **Envio:** as threads colocam o resultado numa `queue.Queue`, e o loop principal envia para a API.
+4. **Falha de comunicação com a API:** log, backoff e nova tentativa. Resultados não enviados ficam na fila em memória, com limite, e são reenviados quando a API voltar.
+
+## 8. Casos de borda
+
+- **Intervalo inválido:** a API (Zod + CHECK no banco) e o front aceitam só inteiro maior que 0.
+- **Resultado chegando depois da pausa ou da exclusão:** a API responde 409 e descarta o resultado.
+- **Agente parado:** os serviços dele aparecem como "Agente parado" com o horário da última coleta, em vez de manter o último Online/Offline como se fosse atual.
+- **Mesmo serviço testado duas vezes ao mesmo tempo** (intervalo menor que o timeout): o agente guarda os testes em andamento e pula o serviço até o anterior terminar.
+
+## 9. Interface (tela única)
+
+- Painel de agentes no topo: nome, status (Rodando/Parado) e "visto há X s".
+- Formulário de cadastro: nome, host, porta, agente (select).
+- Tabela com nome, endereço, porta, campo editável de intervalo (salva no blur ou Enter), coleta (Ativa/Pausada), disponibilidade (Online/Offline/Pausado/Agente parado/Sem dados), última coleta e as ações Pausar/Retomar e Excluir.
+- Painel de histórico do serviço selecionado: horário, online/offline, latência e erro.
+- Polling a cada 3s. Visual simples, sem lib de UI.
+
+## 10. Prioridades
+
+1. **P0, fluxo integrado:** docker compose do Postgres, schema Prisma, migrations e seed, CRUD de serviços, agente coletando e enviando, tela listando. *Sem isso, nada demonstra.*
+2. **P1, pausa, intervalo e exclusão** aplicados pelo agente sem reiniciar.
+3. **P2, robustez:** fila de reenvio no agente, mensagens de erro na tela.
+4. **P3:** testes automatizados da API (auth e vínculo), README completo.
+
+Distribuição aproximada das 2h: 10 min de planejamento, 30 de API e banco, 25 de agente, 30 de web, 15 de testes manuais e ajustes, 10 de documentação.
+
+## 11. Fora do escopo por enquanto
+
+- **Verificação manual ("Verificar agora"):** retirada desta versão. O PDF exige essa função nos critérios de aceite (seções 4, 5 e 6), então ela precisa voltar ou ser registrada como pendência na entrega.
+
+## 12. Riscos e limitações previstos
+
+- **Tempo:** se apertar, cortamos P2/P3 e registramos como pendência.
+- **Polling** dá alguns segundos de atraso entre a ação na tela e o efeito no agente. É aceitável aqui; o caminho seria SSE ou long-polling.
+- **Relógio do agente** pode estar dessincronizado. Guardamos `checked_at` (agente) e `received_at` (servidor).
+- **Sem HTTPS e sem login na web:** fora do escopo, documentado.
+- **`POST /api/agents` sem proteção:** como `/api/*` não tem login, quem acessa a API consegue criar um agente e obter um token. Esse agente só enxerga os serviços vinculados a ele, mas poderia receber serviços novos. Mitigação em produção: proteger a rota com uma chave de admin (`X-Admin-Key` vinda de variável de ambiente) ou login na web.
+- **Fila do agente em memória:** perde resultados se o agente reiniciar enquanto a API estiver fora. A solução seria persistir em SQLite local.
+- **Um agente por serviço:** o vínculo é 1:N (agente:serviços), sem failover entre agentes.
+
+## 13. Como demonstrar (roteiro do aceite)
+
+1. Subir Postgres, API, web e agente. Subir dois serviços fictícios locais (por exemplo `python -m http.server 9001` e `9002`).
+2. Cadastrar os dois pela tela e ver as coletas aparecerem.
+3. Derrubar o 9001 e ver virar **Offline**; subir de novo e ver voltar a **Online**.
+4. Mudar o intervalo para 5s e ver a frequência mudar no log do agente, sem reiniciar.
+5. Pausar: o serviço aparece **Pausado** (não Offline) e o agente para de coletar. Retomar e ver a coleta voltar.
+6. Parar o agente: em até 15s ele aparece **Parado** e os serviços dele **Agente parado**. Subir de novo e ver voltar a **Rodando**.
+7. Reiniciar a API e o banco: dados e histórico continuam lá.
+8. Criar um segundo agente com `POST /api/agents` e guardar o token devolvido. `curl` com token inválido dá **401**; `curl` com o token do agente 2 em serviço do agente 1 dá **404**.
+
+## 14. Uso de IA
+
+- Ferramenta: Claude Code.
+- Guardar em `docs/ia/` o prompt original de interpretação e a resposta inicial, na íntegra.
+- Registrar pelo menos um exemplo de decisão ou código revisado, corrigido ou rejeitado.
