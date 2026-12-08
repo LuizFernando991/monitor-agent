@@ -31,6 +31,13 @@ modules/<modulo>/
 - Service não conhece Fastify: recebe dados já validados e lança `AppError`. A rota não tem regra de negócio.
 - Erros de negócio sempre via subclasses de `AppError`, nunca `reply.code()` direto no service.
 
+## Testes (`api/`)
+
+- Vitest 4 (`npm test`). Não usar o Vitest 5: ele não declara suporte ao Node 25, que é o usado aqui.
+- Testes ficam em `modules/<modulo>/tests/<arquivo>.test.ts`.
+- Teste unitário de service mocka o Prisma com `vi.mock("…/infra/database/prisma.js")`: não depende de banco, e o `env.ts` nem é carregado.
+- Para cada regra, testar o caminho feliz e cada erro que ela pode lançar, conferindo a classe do erro, o `statusCode` e o `code`. Erros que não são de negócio têm que ser repassados intactos, sem virar `AppError`.
+
 ## Documentação
 
 - Docs em português, com tom técnico e humano: primeira pessoa, termos corretos, motivo e consequência explícitos.
