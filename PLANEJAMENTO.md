@@ -86,7 +86,16 @@ O status do agente **não é gravado**, é calculado na leitura: `running` se `l
 | GET | `/agent/services` | Config dos serviços **dele**, ativos e não excluídos (polling a cada ~5s) |
 | POST | `/agent/results` | Envia resultado de coleta |
 
-Respostas de erro: 400 para validação, 401 para token ausente ou inválido, 404 para serviço que não existe ou não é do agente (não revela se existe), 409 para serviço pausado ou excluído.
+Respostas de erro, sempre no formato `{ error: { code, message, details? } }`: 400 para validação, 401 para token ausente ou inválido, 404 para serviço que não existe ou não é do agente (não revela se existe), 409 para serviço pausado ou excluído e para nome de agente duplicado.
+
+Detalhes da implementação:
+
+- JSON em snake_case (`agent_id`, `interval_seconds`), igual ao banco.
+- Os bodies rejeitam campos desconhecidos (`strictObject`). Por isso o `PATCH` não consegue trocar host, porta ou agente, só `interval_seconds` e `paused`.
+- `host` aceita hostname, IPv4 ou IPv6. Qualquer outro caractere (espaço, `;`, `|`) dá 400. `interval_seconds` é inteiro de 1 a 86400.
+- `GET /api/services` devolve a disponibilidade já calculada (`availability`): `paused`, `agent_stopped`, `online`, `offline` ou `unknown` (ainda sem coleta). A regra fica num lugar só e a tela só exibe.
+- `PATCH` e `DELETE` usam `updateMany` com `deleted_at IS NULL` na mesma query: se o serviço foi excluído entre a leitura e a escrita, a operação não acontece e responde 404.
+- Mensagens de validação em português (locale pt-BR do Zod).
 
 ## 6. Autenticação e segurança do agente
 

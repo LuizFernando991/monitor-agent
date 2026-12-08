@@ -1,6 +1,6 @@
 # Decisões revisadas, corrigidas ou rejeitadas
 
-Mudanças feitas sobre a resposta inicial da IA durante o planejamento, em ordem.
+Mudanças que fiz sobre o que a IA propôs ou gerou, no planejamento e na implementação, em ordem.
 
 ## 1. ORM: SQL direto → Prisma
 
@@ -32,3 +32,33 @@ Mudanças feitas sobre a resposta inicial da IA durante o planejamento, em ordem
 - **O que decidi:** tirei a coluna. O resultado já aponta para o serviço, e o serviço aponta para o agente, então o `agent_id` ali era informação duplicada. A especificação também só pede o serviço e o horário em cada coleta.
 - **Trade-off:** se um serviço pudesse mudar de agente, o histórico perderia a informação de qual agente fez cada coleta antiga. A API não permite essa troca, então o caso não existe hoje. Se um dia existir, a coluna volta numa migration nova.
 - **Como foi aplicado:** direto na migration `init`. Ela ainda não tinha sido versionada, então não fazia sentido carregar uma segunda migration só para desfazer uma coluna que nunca chegou a existir para ninguém.
+
+## 6. Sem comentários no código
+
+- **O que a IA gerou:** o código do passo 1 veio com comentários explicando decisões (por que sha256, por que soft delete etc.).
+- **O que decidi:** tirar os comentários. O código tem que se explicar pelos nomes, e o porquê das decisões fica nos docs, onde dá para argumentar com calma. Virou regra no `CLAUDE.md`.
+- **O que aprendi no caminho:** a IA também tirou o comentário de uma migration que já tinha sido aplicada no banco local. O Prisma guarda o checksum de cada migration e passou a exigir `migrate reset`, que apaga o banco. Resolvemos sem perder dados, mas ficou a regra: migration commitada não se edita, mudança de schema vira migration nova.
+
+## 7. Back-end organizado em camadas
+
+- **O que a IA gerou:** no passo 1, a API era plana: `server.ts`, `db.ts`, `env.ts` e `lib/token.ts`, tudo junto.
+- **O que pedi:** organizar antes de crescer. Ficou `config/`, `infra/database/`, `http/` (error handler), `shared/` (erros, validação, token) e `modules/<modulo>/` com `routes`, `service` e `schemas`.
+- **Por quê:** cada camada tem uma responsabilidade só. A rota cuida de HTTP, o service cuida de regra e banco, o schema cuida de validação. O `app.ts` ficou separado do `server.ts` para os testes montarem a aplicação sem subir servidor.
+- **O que não entrou:** camada de repository. O Prisma já faz esse papel, e para o tamanho do projeto seria só indireção.
+
+## 8. Headers de segurança com helmet
+
+- **O que a IA gerou:** a API respondia sem nenhum header de segurança.
+- **O que pedi:** adicionar o `@fastify/helmet`. Toda resposta, inclusive erro e 404, sai com `X-Content-Type-Options: nosniff`, `X-Frame-Options`, CSP, `Referrer-Policy` e `Strict-Transport-Security`.
+- **Efeito colateral a lembrar:** com `Cross-Origin-Resource-Policy: same-origin`, a tela web deve chamar a API pelo proxy do Vite, na mesma origem.
+
+## 9. Types, regras e mappers fora do service (código da IA corrigido)
+
+Este é o melhor exemplo de código que revisei e corrigi.
+
+- **O que a IA gerou no passo 2:** o `services.service.ts` declarava os types (`Availability`, `ServiceWithRelations`), a regra de disponibilidade (`resolveAvailability`) e os mappers que convertem o objeto do Prisma para a resposta (`toServiceDto`, `toCheckResultDto`). Os schemas exportavam os types inferidos (`CreateServiceInput` etc.) e o helper de status exportava o `AgentStatus`.
+- **O que pedi:**
+  - todo type para `modules/<modulo>/types/<modulo>.types.ts`;
+  - toda função pura (regra ou mapper) para `modules/<modulo>/helpers/`.
+- **Por quê:** o service fica só com o que acessa o banco e fica fácil de ler. A regra "serviço pausado não aparece como offline", que é critério de aceite, virou uma função pura em `helpers/availability.ts`, que dá para testar sem banco nem servidor.
+- **Detalhe de implementação:** o `ServiceWithRelations` antes era derivado do objeto `include` da query (`typeof serviceWithAgentAndLastResult`). No arquivo de types ele passou a ser declarado direto (`include: { agent: true; results: true }`), porque `orderBy` e `take` não mudam o tipo do resultado. Assim o arquivo de types não depende do service.

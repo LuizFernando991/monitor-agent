@@ -19,7 +19,13 @@ modules/<modulo>/
   <modulo>.routes.ts   HTTP: valida a entrada, chama o service, define o status
   <modulo>.service.ts  regras de negócio e acesso ao banco via Prisma
   <modulo>.schemas.ts  schemas Zod de entrada
+  helpers/             funções puras do módulo, sem acesso a banco: regras (availability.ts,
+                       agent-status.ts) e mappers Prisma → resposta (<modulo>.mappers.ts)
+  types/<modulo>.types.ts  todos os types do módulo, inclusive os inferidos dos schemas (z.infer)
 ```
+
+- Nenhum `type`/`interface` declarado em service, routes, schemas ou helpers: tudo vai para `types/`.
+- O service só tem funções que acessam o banco. Toda função pura vai para `helpers/`.
 
 - Sem camada de repository: o Prisma já faz esse papel.
 - Service não conhece Fastify: recebe dados já validados e lança `AppError`. A rota não tem regra de negócio.
@@ -29,6 +35,7 @@ modules/<modulo>/
 
 - Docs em português, com tom técnico e humano: primeira pessoa, termos corretos, motivo e consequência explícitos.
 - `PASSOS.md` é anotação local e não vai para o git.
+- Toda correção, pedido ou decisão do usuário sobre algo que a IA propôs ou gerou vira um item em `docs/ia/03-decisoes-revisadas.md` no mesmo momento da mudança, no formato: o que a IA fez, o que foi decidido, por quê e a consequência.
 
 ## Git
 
