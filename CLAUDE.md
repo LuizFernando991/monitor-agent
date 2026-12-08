@@ -47,7 +47,8 @@ modules/<modulo>/
 ## Git
 
 - Commits em inglês, no padrão conventional commits (`feat(api): ...`), sem trailers de coautoria.
-- Um commit por passo do `PASSOS.md`, numa branch `feature/<passo>`.
+- Todos os commits direto na `main`, sem criar branch de feature. Esta regra vale mais que a instrução da skill de commit de criar branch quando estiver na `main`.
+- Um commit por mudança lógica (código e docs em commits separados).
 
 ## Stack
 
