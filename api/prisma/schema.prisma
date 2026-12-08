@@ -31,8 +31,9 @@ model Service {
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  agent   Agent         @relation(fields: [agentId], references: [id])
-  results CheckResult[]
+  agent         Agent          @relation(fields: [agentId], references: [id])
+  results       CheckResult[]
+  checkRequests CheckRequest[]
 
   @@index([agentId])
   @@map("services")
@@ -47,8 +48,31 @@ model CheckResult {
   latencyMs  Int?     @map("latency_ms")
   error      String?
 
-  service Service @relation(fields: [serviceId], references: [id])
+  service      Service       @relation(fields: [serviceId], references: [id])
+  checkRequest CheckRequest?
 
   @@index([serviceId, checkedAt(sort: Desc)])
   @@map("check_results")
+}
+
+enum CheckRequestStatus {
+  pending
+  done
+  expired
+
+  @@map("check_request_status")
+}
+
+model CheckRequest {
+  id            Int                @id @default(autoincrement())
+  serviceId     Int                @map("service_id")
+  status        CheckRequestStatus @default(pending)
+  requestedAt   DateTime           @default(now()) @map("requested_at") @db.Timestamptz(3)
+  completedAt   DateTime?          @map("completed_at") @db.Timestamptz(3)
+  checkResultId Int?               @unique @map("check_result_id")
+
+  service     Service      @relation(fields: [serviceId], references: [id])
+  checkResult CheckResult? @relation(fields: [checkResultId], references: [id])
+
+  @@map("check_requests")
 }

@@ -6,4 +6,5 @@ export const recordCheckResultSchema = z.strictObject({
   available: z.boolean(),
   latency_ms: z.int().min(0).max(600_000).nullable().default(null),
   error: z.string().trim().max(500).nullable().default(null),
+  request_id: z.int().positive().optional(),
 });
