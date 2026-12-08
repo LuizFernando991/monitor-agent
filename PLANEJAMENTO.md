@@ -94,6 +94,8 @@ Respostas de erro: 400 para validação, 401 para token ausente ou inválido, 40
 - Um middleware nas rotas `/agent/*` resolve o token para um `agent_id`. **Toda query do agente filtra por `agent_id`**. É isso que impede operar sobre serviço não vinculado. O mesmo middleware atualiza `last_seen_at`, então qualquer chamada válida conta como heartbeat; token inválido não atualiza nada.
 - `POST /agent/results` valida: serviço é do agente, não está pausado nem excluído (senão 409, e o resultado é descartado), e `checked_at` não está no futuro além de uma pequena tolerância.
 - Sem execução de comandos: o agente só faz `socket.create_connection((host, port), timeout)`. Nada de `subprocess`, `ping` ou shell. Host e porta são validados na API (hostname/IP com regex e tamanho máximo, porta entre 1 e 65535).
+- Headers de segurança HTTP em todas as respostas via `@fastify/helmet` (`nosniff`, `X-Frame-Options`, CSP, `Referrer-Policy` etc.).
+- Erros inesperados respondem 500 com mensagem genérica; o detalhe fica só no log, sem expor stack trace.
 - Em produção: HTTPS entre agente e API, rotação de token. Fica como limitação documentada.
 
 ## 7. Agente Python: como funciona

@@ -1,9 +1,12 @@
+import helmet from "@fastify/helmet";
 import Fastify, { type FastifyServerOptions } from "fastify";
 import { errorHandler } from "./http/error-handler.js";
 import { healthRoutes } from "./modules/health/health.routes.js";
 
 export async function buildApp(options: FastifyServerOptions = {}) {
   const app = Fastify(options);
+
+  await app.register(helmet, { global: true });
 
   app.setErrorHandler(errorHandler);
   app.setNotFoundHandler((request, reply) =>
