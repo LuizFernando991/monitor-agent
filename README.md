@@ -153,6 +153,9 @@ As regras:
 - **Expiração:** o pedido sem resposta em 60s aparece como `expired`. Assim como o status do agente, isso é calculado na leitura, sem job em segundo plano. O pedido vencido é marcado de fato só quando um novo é feito para o mesmo serviço.
 - **Agente desconectado do canal:** ao reconectar, ele recebe os pedidos pendentes. O agente ignora pedidos repetidos, então reentregar não gera teste em dobro.
 - **A coleta manual é uma coleta como as outras:** entra no histórico e na barra, e não mexe na agenda normal do serviço.
+- **Pedidos guardados no banco:** escolhi guardar os pedidos em `check_requests` para ter o registro de cada verificação manual (quem pediu, quando e qual coleta respondeu) e para o pedido sobreviver a um restart da API.
+  - **Se esse registro não for necessário,** os pedidos poderiam ficar em memória, num mapa com expiração de 60s. Isso daria menos escritas no banco e nenhuma tabela ou migration. O ganho de latência seria pequeno: o banco custa poucos milissegundos e a verificação manual depende de um clique, então tem pouco volume. O preço é perder o registro e os pedidos pendentes quando a API reinicia. A coleta em si continuaria indo para o histórico.
+  - **Com várias instâncias da API,** o lugar natural é o Redis, nos dois papéis. Como armazenamento, `SET NX` com TTL de 60s dá um pedido aberto por serviço e a expiração de graça. Como pub/sub, substitui o barramento em memória, e o evento criado numa instância chega à instância onde o agente está conectado. Mantendo o banco, o `LISTEN/NOTIFY` do Postgres faria o papel do pub/sub sem infraestrutura nova.
 - **Heartbeat:** a cada 15s a API escreve um comentário SSE, para que conexões mortas sejam detectadas dos dois lados. No encerramento da API, os canais abertos são fechados antes de o servidor parar, para o shutdown não ficar esperando por eles.
 
 ## Como o agente funciona
@@ -404,7 +407,7 @@ Com tudo rodando e dois serviços de teste (`python3 -m http.server 9001` e `900
 
 ## Limitações e próximos passos
 
-- **Eventos do agente em memória:** o aviso de pedido manual passa por um barramento em memória do processo da API. Com mais de uma instância, o pedido criado numa instância não chega ao agente conectado em outra: ele só seria entregue na próxima reconexão do canal. O caminho seria o `LISTEN/NOTIFY` do Postgres ou um Redis pub/sub.
+- **Eventos do agente em memória:** o aviso de pedido manual passa por um barramento em memória do processo da API. Com mais de uma instância, o pedido criado numa instância não chega ao agente conectado em outra: ele só seria entregue na próxima reconexão do canal. O caminho seria o `LISTEN/NOTIFY` do Postgres ou um Redis pub/sub (veja [Verificação manual](#verificação-manual)).
 - **`POST /api/agents` sem autenticação:** quem acessa a API, ou a tela, consegue gerar um token de agente. Esse agente só enxerga os serviços vinculados a ele, mas em produção a rota precisaria de uma chave de admin ou de login na web.
 - **Sem HTTPS e sem login na web:** fora do escopo. Em produção, o token do agente precisa trafegar sobre TLS, e seria bom ter rotação de token.
 - **Fila do agente em memória:** se o agente reiniciar enquanto a API estiver fora, as coletas pendentes se perdem (o log informa quantas). A solução seria persistir a fila em SQLite local.

@@ -103,6 +103,10 @@ Este é o melhor exemplo de código que revisei e corrigi.
   - **API:** a rota da tela grava o pedido e publica num barramento em memória. O canal SSE entrega os pedidos pendentes ao conectar e os novos na hora, com heartbeat de 15s. A coleta com `request_id` conclui o pedido na mesma transação. A expiração (60s) é calculada na leitura.
   - **Agente:** uma thread nova, com sessão HTTP própria, mantém o canal aberto e reconecta com backoff. Ela entrega os pedidos ao loop por uma fila e acorda o loop na hora. Pedidos repetidos são ignorados.
   - **Tela:** a tela continua no polling, consultando o pedido a cada 1s até ele terminar.
+- **Pedidos no banco, e as alternativas:**
+  - **Por que no banco:** para ter o registro de cada verificação manual e para o pedido sobreviver a um restart da API.
+  - **Em memória:** se o registro não fosse necessário, os pedidos ficariam num mapa com expiração. Isso daria menos escritas e nenhuma tabela, mas um ganho de latência pequeno, porque o volume é baixo (depende de clique) e o banco custa poucos milissegundos. Um restart da API perderia os pedidos pendentes.
+  - **Várias instâncias:** com mais de uma instância da API, o Redis faria os dois papéis. Guardaria os pedidos (`SET NX` com TTL de 60s, que dá um pedido por serviço e a expiração de graça) e faria o pub/sub do SSE no lugar do `EventEmitter`. Mantendo o banco, o `LISTEN/NOTIFY` do Postgres cobriria o pub/sub.
 - **O claim atômico saiu:** com push e um único agente por serviço, não há disputa entre agentes pelo mesmo pedido. A reentrega numa reconexão é resolvida pela deduplicação no agente.
 - **Resultado medido:** na stack Docker, ~70ms do clique ao resultado, contra até 5s da opção mais simples. Depois de reiniciar a API, o agente reconectou o canal em 1s.
 - **Consequências:**
