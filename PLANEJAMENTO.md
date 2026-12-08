@@ -17,6 +17,7 @@ Três conceitos que não podem se misturar:
 | `web/` | React + TypeScript (Vite) | Tela única: lista, cadastro, pausa/retomada, intervalo, histórico |
 | `api/` | Node + Fastify + TypeScript, Prisma (ORM), Zod para validação | API REST, regras de negócio, autenticação do agente |
 | `db` | PostgreSQL (docker compose) | Persistência |
+| `docker-compose.yml` | Docker Compose, nginx | Sobe tudo com `docker compose up -d`, com um agente e serviços de demonstração já configurados |
 | `agent/` | Python 3 (stdlib + `requests`) | Coleta TCP e sincronização de config |
 
 > Backend em Fastify/TS para compartilhar a linguagem com o front. Prisma para schema, migrations e queries tipadas. As constraints que o `schema.prisma` não expressa (CHECKs) são escritas à mão na migration.

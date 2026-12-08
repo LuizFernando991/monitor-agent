@@ -45,7 +45,7 @@ modules/<modulo>/
 ```
 monitor_agent/
   __main__.py     ponto de entrada (python -m monitor_agent), sinais SIGINT/SIGTERM
-  config.py       Settings lidas do .env da raiz (AGENT_TOKEN obrigatório)
+  config.py       Settings lidas do .env da raiz (token em AGENT_TOKEN ou no arquivo de AGENT_TOKEN_FILE)
   agent.py        loop principal: sync de config, disparo, coleta dos resultados, envio com backoff
   scheduler.py    agenda por serviço (lógica pura): novos, removidos, intervalo alterado, em andamento
   checker.py      teste TCP com socket.create_connection; nunca subprocess/shell
@@ -76,6 +76,13 @@ src/
 - Requisições sempre via React Query (polling com `refetchInterval`); formulários com react-hook-form + Zod.
 - O front chama só `/api/*`, pelo proxy do Vite (mesma origem, por causa do `Cross-Origin-Resource-Policy` do helmet). Rotas `/agent/*` não são expostas ao navegador.
 - Rodar: `cd web && npm run dev` (porta 5173). Checagem: `npm run build` e `npm run lint`.
+
+## Docker
+
+- `docker compose up -d` sobe a stack completa: `db`, `setup` (roda uma vez: `migrate deploy` + [api/prisma/demo-setup.ts](api/prisma/demo-setup.ts)), `api`, `agent`, `demo-services` ([demo/demo_services.py](demo/demo_services.py)) e `web` (nginx na 8080 com proxy de `/api/`).
+- O token do `docker-agent` vai do `setup` para o agente por um volume (`agent-token`, `AGENT_TOKEN_FILE`), nunca por variável de ambiente nem log. O `setup` é idempotente: só cria agente e serviços de demonstração na primeira vez e renova o token se o arquivo sumir.
+- Modo de desenvolvimento: `docker compose up -d db` (só o banco). A stack completa e a API local disputam a porta 3000: para testar as duas juntas, `API_PUBLISHED_PORT=3100 docker compose up -d`.
+- A stack Docker usa o mesmo banco (`pgdata`) do modo de desenvolvimento.
 
 ## Documentação
 
