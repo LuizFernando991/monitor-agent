@@ -101,7 +101,9 @@ Detalhes da implementação:
 
 - Cada agente tem um token aleatório, gerado no `POST /api/agents` com `crypto.randomBytes(32)`. O banco guarda só o **sha256** dele, e o token é mostrado uma única vez. O agente lê o token de variável de ambiente (`AGENT_TOKEN`), nunca do código.
 - Um middleware nas rotas `/agent/*` resolve o token para um `agent_id`. **Toda query do agente filtra por `agent_id`**. É isso que impede operar sobre serviço não vinculado. O mesmo middleware atualiza `last_seen_at`, então qualquer chamada válida conta como heartbeat; token inválido não atualiza nada.
-- `POST /agent/results` valida: serviço é do agente, não está pausado nem excluído (senão 409, e o resultado é descartado), e `checked_at` não está no futuro além de uma pequena tolerância.
+- A autenticação roda num hook `onRequest` registrado só no módulo `/agent`: requisição sem credencial é recusada antes de o body ser lido. O header precisa ser `Bearer <token>` com caracteres base64url; qualquer outra coisa dá 401 sem consultar o banco.
+- Um único `UPDATE agents SET last_seen_at = now() WHERE token_hash = ?` autentica e registra o heartbeat. Nenhuma linha afetada (P2025 no Prisma) vira 401. Outros erros (banco fora do ar) não viram 401: passam como 500, para não mascarar uma falha de infraestrutura como credencial inválida.
+- `POST /agent/results` valida: serviço é do agente, não está pausado nem excluído (senão 409, e o resultado é descartado), e `checked_at` não está mais de 60s no futuro. Coletas antigas são aceitas, porque o agente reenvia o que acumulou quando a API volta.
 - Sem execução de comandos: o agente só faz `socket.create_connection((host, port), timeout)`. Nada de `subprocess`, `ping` ou shell. Host e porta são validados na API (hostname/IP com regex e tamanho máximo, porta entre 1 e 65535).
 - Headers de segurança HTTP em todas as respostas via `@fastify/helmet` (`nosniff`, `X-Frame-Options`, CSP, `Referrer-Policy` etc.).
 - Erros inesperados respondem 500 com mensagem genérica; o detalhe fica só no log, sem expor stack trace.
@@ -152,6 +154,7 @@ Distribuição aproximada das 2h: 10 min de planejamento, 30 de API e banco, 25 
 - **Sem HTTPS e sem login na web:** fora do escopo, documentado.
 - **`POST /api/agents` sem proteção:** como `/api/*` não tem login, quem acessa a API consegue criar um agente e obter um token. Esse agente só enxerga os serviços vinculados a ele, mas poderia receber serviços novos. Mitigação em produção: proteger a rota com uma chave de admin (`X-Admin-Key` vinda de variável de ambiente) ou login na web.
 - **Fila do agente em memória:** perde resultados se o agente reiniciar enquanto a API estiver fora. A solução seria persistir em SQLite local.
+- **Pausa concorrente com envio de resultado:** o `POST /agent/results` lê o serviço e depois grava a coleta, em duas queries. Se o serviço for pausado exatamente entre as duas, uma coleta feita antes da pausa é gravada. O efeito é inofensivo, porque a coleta é real e anterior à pausa. Para fechar a janela, bastaria ler o serviço com `SELECT ... FOR SHARE` numa transação.
 - **Um agente por serviço:** o vínculo é 1:N (agente:serviços), sem failover entre agentes.
 
 ## 13. Como demonstrar (roteiro do aceite)
