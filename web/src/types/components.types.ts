@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Agent, CheckResult, Service } from "./api.types";
+import type { Agent, CheckResult, CreatedAgent, Service } from "./api.types";
 
 export type ErrorBannerProps = {
   title: string;
@@ -35,4 +35,9 @@ export type AgentSectionProps = {
 export type SummaryProps = {
   agents: Agent[];
   services: Service[];
+};
+
+export type AgentTokenNoticeProps = {
+  agent: CreatedAgent;
+  onClose: () => void;
 };

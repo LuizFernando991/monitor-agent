@@ -12,6 +12,10 @@ export type Agent = {
   created_at: string;
 };
 
+export type CreatedAgent = Agent & {
+  token: string;
+};
+
 export type CheckResult = {
   id: number;
   checked_at: string;

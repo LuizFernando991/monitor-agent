@@ -1,13 +1,21 @@
 import type { FieldValues, Path, UseFormSetError } from "react-hook-form";
 import { ApiRequestError } from "../api/http";
 
+const HTTP_CONFLICT = 409;
+
 export function applyApiErrorToForm<T extends FieldValues>(
   error: unknown,
   setError: UseFormSetError<T>,
   fields: readonly Path<T>[],
+  conflictField?: Path<T>,
 ): void {
   if (!(error instanceof ApiRequestError)) {
     setError("root.server", { type: "server", message: "Erro inesperado. Tente de novo." });
+    return;
+  }
+
+  if (conflictField && error.status === HTTP_CONFLICT) {
+    setError(conflictField, { type: "server", message: error.message });
     return;
   }
 

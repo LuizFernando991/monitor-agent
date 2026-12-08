@@ -1,3 +1,4 @@
+import { CreateAgentForm } from "./components/CreateAgentForm";
 import { CreateServiceForm } from "./components/CreateServiceForm";
 import { Dashboard } from "./components/Dashboard";
 
@@ -10,7 +11,10 @@ export function App() {
           <p className="muted">Disponibilidade por agente · atualiza a cada 3 segundos</p>
         </div>
       </header>
-      <CreateServiceForm />
+      <div className="forms">
+        <CreateAgentForm />
+        <CreateServiceForm />
+      </div>
       <Dashboard />
     </main>
   );
