@@ -1,7 +1,9 @@
 import helmet from "@fastify/helmet";
 import Fastify, { type FastifyServerOptions } from "fastify";
 import { errorHandler } from "./http/error-handler.js";
+import { agentsRoutes } from "./modules/agents/agents.routes.js";
 import { healthRoutes } from "./modules/health/health.routes.js";
+import { servicesRoutes } from "./modules/services/services.routes.js";
 
 export async function buildApp(options: FastifyServerOptions = {}) {
   const app = Fastify(options);
@@ -16,6 +18,8 @@ export async function buildApp(options: FastifyServerOptions = {}) {
   );
 
   await app.register(healthRoutes);
+  await app.register(agentsRoutes, { prefix: "/api" });
+  await app.register(servicesRoutes, { prefix: "/api" });
 
   return app;
 }
