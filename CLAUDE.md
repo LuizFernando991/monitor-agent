@@ -38,6 +38,25 @@ modules/<modulo>/
 - Teste unitário de service mocka o Prisma com `vi.mock("…/infra/database/prisma.js")`: não depende de banco, e o `env.ts` nem é carregado.
 - Para cada regra, testar o caminho feliz e cada erro que ela pode lançar, conferindo a classe do erro, o `statusCode` e o `code`. Erros que não são de negócio têm que ser repassados intactos, sem virar `AppError`.
 
+## Agente (`agent/`)
+
+```
+monitor_agent/
+  __main__.py     ponto de entrada (python -m monitor_agent), sinais SIGINT/SIGTERM
+  config.py       Settings lidas do .env da raiz (AGENT_TOKEN obrigatório)
+  agent.py        loop principal: sync de config, disparo, coleta dos resultados, envio com backoff
+  scheduler.py    agenda por serviço (lógica pura): novos, removidos, intervalo alterado, em andamento
+  checker.py      teste TCP com socket.create_connection; nunca subprocess/shell
+  api_client.py   HTTP com a API; classifica envio em SENT, DISCARDED (400/404/409) ou RETRY
+  backoff.py      backoff exponencial (1s até 30s)
+  models.py       dataclasses e enums
+tests/            pytest, um arquivo por módulo
+```
+
+- Rodar: `cd agent && .venv/bin/python -m monitor_agent`. Testes: `.venv/bin/python -m pytest`.
+- Só a thread principal mexe no `Scheduler` e na sessão HTTP. As threads do pool só fazem o teste TCP e devolvem o resultado por uma `queue.Queue`.
+- Para derrubar um serviço fictício nos testes manuais, encerrar pelo PID de quem escuta a porta (`ss -ltnpH "sport = :9001"`). O `python3` passa pelo shim do asdf, então `$!` não é o PID do servidor, e `pkill -f` com o texto do comando pode matar o próprio shell.
+
 ## Documentação
 
 - Docs em português, com tom técnico e humano: primeira pessoa, termos corretos, motivo e consequência explícitos.

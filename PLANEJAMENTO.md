@@ -118,6 +118,15 @@ Um loop principal com tick de 1s:
 3. **Envio:** as threads colocam o resultado numa `queue.Queue`, e o loop principal envia para a API.
 4. **Falha de comunicação com a API:** log, backoff e nova tentativa. Resultados não enviados ficam na fila em memória, com limite, e são reenviados quando a API voltar.
 
+Detalhes da implementação:
+
+- **Config:** a sincronização roda a cada 5s. Se a API falhar, o agente mantém a última config conhecida e continua coletando; a próxima tentativa segue backoff exponencial (1s, 2s, 4s… até 30s).
+- **Intervalo alterado:** a próxima coleta passa a ser `última coleta + novo intervalo`. Se esse horário já passou, a coleta sai na hora.
+- **Envio:** 201 tira a coleta da fila; 400, 404 e 409 também tiram, mas com log de descarte, porque tentar de novo não mudaria a resposta (serviço pausado, excluído ou de outro agente); 401, 5xx e erro de rede mantêm a coleta na fila e ativam o backoff. Assim um 409 nunca trava a fila.
+- **Fila:** limite de 1000 coletas. Se encher, a mais antiga é descartada com log.
+- **Disponibilidade x execução:** porta fechada, timeout ou host inexistente geram uma coleta normal com `available: false` e o motivo (`Conexão recusada`, `Timeout após 3s`, `Host não encontrado`). Uma exceção inesperada dentro da verificação não gera coleta: é falha de execução, vai para o log e o serviço volta para a agenda.
+- **Encerramento:** SIGINT/SIGTERM esperam as verificações em andamento, tentam enviar o que restou e registram no log quantas coletas se perderam.
+
 ## 8. Casos de borda
 
 - **Intervalo inválido:** a API (Zod + CHECK no banco) e o front aceitam só inteiro maior que 0.
