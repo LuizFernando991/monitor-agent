@@ -1,0 +1,54 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Agent {
+  id         Int       @id @default(autoincrement())
+  name       String    @unique
+  tokenHash  String    @unique @map("token_hash")
+  lastSeenAt DateTime? @map("last_seen_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  services Service[]
+
+  @@map("agents")
+}
+
+model Service {
+  id              Int       @id @default(autoincrement())
+  name            String
+  host            String
+  port            Int
+  agentId         Int       @map("agent_id")
+  intervalSeconds Int       @default(15) @map("interval_seconds")
+  paused          Boolean   @default(false)
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  agent   Agent         @relation(fields: [agentId], references: [id])
+  results CheckResult[]
+
+  @@index([agentId])
+  @@map("services")
+}
+
+model CheckResult {
+  id         Int      @id @default(autoincrement())
+  serviceId  Int      @map("service_id")
+  checkedAt  DateTime @map("checked_at") @db.Timestamptz(3)
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(3)
+  available  Boolean
+  latencyMs  Int?     @map("latency_ms")
+  error      String?
+
+  service Service @relation(fields: [serviceId], references: [id])
+
+  @@index([serviceId, checkedAt(sort: Desc)])
+  @@map("check_results")
+}
